@@ -55,6 +55,9 @@ jobs:
       - name: Bina Projek Android & APK
         run: |
           set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq imagemagick
+
           mkdir -p "$GITHUB_WORKSPACE/twa-project/app/src/main/java/org/pejabat/app" "$GITHUB_WORKSPACE/twa-project/app/src/main/res/values"
           cd "$GITHUB_WORKSPACE/twa-project"
           export ANDROID_HOME="$HOME/android-sdk"
@@ -83,7 +86,7 @@ jobs:
             sz=${SIZES[$folder]}
             dir="app/src/main/res/$folder"
             mkdir -p "$dir"
-            convert "$ICON_SRC" -resize "${sz}x${sz}" "$dir/ic_launcher.png"
+            convert "$ICON_SRC" -resize "${sz}x${sz}!" "$dir/ic_launcher.png"
             cp "$dir/ic_launcher.png" "$dir/ic_launcher_round.png"
           done
 
