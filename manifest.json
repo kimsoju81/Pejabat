@@ -2,7 +2,7 @@
   "id": "./index.html",
   "name": "Pejabat",
   "short_name": "Pejabat",
-  "description": "Ruang kerja digital produktiviti Malaysia: Surat, Lembar, Bentang, Lukis, Layar, Laci dan Kalender dengan sokongan luar talian penuh.",
+  "description": "Ruang kerja digital produktiviti Malaysia: Lukis, Lembar, Surat, Bentang, PDF, Kolaj, Layar, Templat, Laci dan Tetapan dengan sokongan luar talian penuh.",
   "start_url": "./index.html",
   "scope": "./",
   "scope_extensions": [
@@ -117,7 +117,7 @@
       "type": "image/png",
       "form_factor": "wide",
       "platform": "wide",
-      "label": "Penyunting Dokumen Rasmi Surat & Ruang Kerja"
+      "label": "Penyunting Dokumen Rasmi Surat, Lembar & PDF Pejabat"
     },
     {
       "src": "./screenshots/pejabat-mobile-narrow.png",
@@ -132,7 +132,7 @@
     {
       "name": "Surat",
       "short_name": "Surat",
-      "description": "Cipta atau sunting dokumen rasmi Surat",
+      "description": "Cipta atau sunting dokumen rasmi Surat dengan Susunan Muka Surat",
       "url": "./index.html?module=surat",
       "icons": [
         {
@@ -145,7 +145,7 @@
     {
       "name": "Lembar",
       "short_name": "Lembar",
-      "description": "Buka hamparan jadual data dan formula Lembar",
+      "description": "Buka hamparan jadual data dan bar formula fx interaktif Lembar",
       "url": "./index.html?module=lembar",
       "icons": [
         {
@@ -158,8 +158,34 @@
     {
       "name": "Bentang",
       "short_name": "Bentang",
-      "description": "Bina slaid pembentangan Bentang",
+      "description": "Bina slaid pembentangan interaktif Bentang",
       "url": "./index.html?module=bentang",
+      "icons": [
+        {
+          "src": "./icons/icon-192x192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "PDF",
+      "short_name": "PDF",
+      "description": "Sunting PDF, Susunan Muka Surat, Cari Teks dan Cam Teks (OCR)",
+      "url": "./index.html?module=pdf",
+      "icons": [
+        {
+          "src": "./icons/icon-192x192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Lukis",
+      "short_name": "Lukis",
+      "description": "Kanvas lakaran vektor, foto resolusi asli, Tulis dan Tanda",
+      "url": "./index.html?module=lukis",
       "icons": [
         {
           "src": "./icons/icon-192x192.png",
@@ -173,19 +199,6 @@
       "short_name": "Layar",
       "description": "Studio suntingan video Layar dengan Stabil & Kabur",
       "url": "./index.html?module=layar",
-      "icons": [
-        {
-          "src": "./icons/icon-192x192.png",
-          "sizes": "192x192",
-          "type": "image/png"
-        }
-      ]
-    },
-    {
-      "name": "Kalender",
-      "short_name": "Kalender",
-      "description": "Semak acara, tugasan dan peringatan Kalender",
-      "url": "./index.html?module=kalender",
       "icons": [
         {
           "src": "./icons/icon-192x192.png",
@@ -210,7 +223,12 @@
         ],
         "text/plain": [
           ".txt"
-        ],
+        ]
+      }
+    },
+    {
+      "action": "./index.html?module=pdf",
+      "accept": {
         "application/pdf": [
           ".pdf"
         ]
@@ -327,7 +345,7 @@
     {
       "name": "Pejabat Pantas",
       "short_name": "Pejabat",
-      "description": "Akses pantas ke ruang kerja Surat, Lembar, Bentang, Lukis, Layar dan Kalender Pejabat.",
+      "description": "Akses pantas ke ruang kerja Lukis, Lembar, Surat, Bentang, PDF, Kolaj, Layar, Templat dan Laci Pejabat.",
       "tag": "pejabat-quick-widget",
       "template": "pejabat-quick-card",
       "ms_ac_template": "./widgets/pejabat-widget-template.json",
