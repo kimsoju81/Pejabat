@@ -1,0 +1,15 @@
+{
+  "title": "Pejabat",
+  "subtitle": "Ruang Kerja Produktiviti Digital",
+  "iconUrl": "./icons/icon-192x192.png",
+  "statusLabel": "Akses Pantas Ruang Kerja",
+  "statusMessage": "Lancarkan dokumen Surat, hamparan Lembar, pembentangan Bentang, lukisan Lukis, atau video Layar terus dari desktop anda.",
+  "modulesSummary": "Surat, Lembar, Bentang, Lukis, Layar, Laci & Kalender",
+  "offlineStatus": "Sedia digunakan di luar talian",
+  "lastUpdated": "Sedia",
+  "actions": {
+    "suratUrl": "./index.html?module=surat",
+    "lembarUrl": "./index.html?module=lembar",
+    "layarUrl": "./index.html?module=layar"
+  }
+}

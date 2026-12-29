@@ -1,0 +1,107 @@
+{
+  "type": "AdaptiveCard",
+  "$schema": "http://adaptivecards.io/schemas/adaptive-card.json",
+  "version": "1.5",
+  "body": [
+    {
+      "type": "ColumnSet",
+      "columns": [
+        {
+          "type": "Column",
+          "width": "auto",
+          "items": [
+            {
+              "type": "Image",
+              "url": "${iconUrl}",
+              "size": "Small",
+              "style": "Default",
+              "altText": "Ikon Pejabat"
+            }
+          ]
+        },
+        {
+          "type": "Column",
+          "width": "stretch",
+          "verticalContentAlignment": "Center",
+          "items": [
+            {
+              "type": "TextBlock",
+              "text": "${title}",
+              "weight": "Bolder",
+              "size": "Medium",
+              "wrap": true
+            },
+            {
+              "type": "TextBlock",
+              "text": "${subtitle}",
+              "size": "Small",
+              "isSubtle": true,
+              "spacing": "None",
+              "wrap": true
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "Container",
+      "style": "emphasis",
+      "spacing": "Medium",
+      "items": [
+        {
+          "type": "TextBlock",
+          "text": "${statusLabel}",
+          "weight": "Bolder",
+          "size": "Small"
+        },
+        {
+          "type": "TextBlock",
+          "text": "${statusMessage}",
+          "size": "Small",
+          "spacing": "Small",
+          "wrap": true
+        }
+      ]
+    },
+    {
+      "type": "FactSet",
+      "spacing": "Medium",
+      "facts": [
+        {
+          "title": "Modul Aktif:",
+          "value": "${modulesSummary}"
+        },
+        {
+          "title": "Mod Luar Talian:",
+          "value": "${offlineStatus}"
+        },
+        {
+          "title": "Kemas Kini:",
+          "value": "${lastUpdated}"
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "type": "Action.OpenUrl",
+      "title": "Buka Surat",
+      "url": "${actions.suratUrl}"
+    },
+    {
+      "type": "Action.OpenUrl",
+      "title": "Buka Lembar",
+      "url": "${actions.lembarUrl}"
+    },
+    {
+      "type": "Action.OpenUrl",
+      "title": "Buka Layar",
+      "url": "${actions.layarUrl}"
+    },
+    {
+      "type": "Action.Execute",
+      "title": "Segar Semula",
+      "verb": "refresh-pejabat-widget"
+    }
+  ]
+}

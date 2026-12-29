@@ -1,0 +1,11 @@
+{
+  "name": "Pejabat 2.0",
+  "description": "All-in-one productivity suite featuring retro-styled document editing, spreadsheet tools, and organized archiving for efficient Malaysian administration.",
+  "requestFramePermissions": [
+    "microphone",
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
