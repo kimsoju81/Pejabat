@@ -60,7 +60,7 @@ jobs:
           echo "PEJABAT_STORE_PASS=$STORE_PASS" >> "$GITHUB_ENV"
           echo "PEJABAT_KEY_PASS=$KEY_PASS" >> "$GITHUB_ENV"
 
-          keytool -genkeypair -noprompt \
+          keytool -genkeypair -v \
             -keystore "$GITHUB_WORKSPACE/pejabat-android.keystore" \
             -alias pejabatkey \
             -keyalg RSA \
@@ -73,14 +73,11 @@ jobs:
       - name: Bina Projek Android & APK Pejabat
         run: |
           set -e
-          mkdir -p "$GITHUB_WORKSPACE/pejabat-project/app/src/main/java/org/pejabat/app" \
-                   "$GITHUB_WORKSPACE/pejabat-project/app/src/main/res/values" \
-                   "$GITHUB_WORKSPACE/pejabat-project/app/src/main/res/drawable"
+          mkdir -p "$GITHUB_WORKSPACE/pejabat-project/app/src/main/java/org/pejabat/app" "$GITHUB_WORKSPACE/pejabat-project/app/src/main/res/values"
           cd "$GITHUB_WORKSPACE/pejabat-project"
           export ANDROID_HOME="$HOME/android-sdk"
           printf "sdk.dir=%s\n" "$ANDROID_HOME" > local.properties
           printf "rootProject.name = 'PejabatApp'\ninclude ':app'\n" > settings.gradle
-
           cat << 'EOF' > build.gradle
           buildscript {
               repositories {
@@ -113,8 +110,8 @@ jobs:
                   applicationId "org.pejabat.app"
                   minSdk 21
                   targetSdk 34
-                  versionCode 3
-                  versionName "1.0.2"
+                  versionCode 2
+                  versionName "1.0.1"
               }
 
               signingConfigs {
@@ -140,159 +137,95 @@ jobs:
           }
           EOF
 
-          # Sediakan warna, nama aplikasi dan tema Splash Screen
-          cat << 'EOF' > app/src/main/res/values/colors.xml
-          <resources>
-              <color name="splash_bg">#181830</color>
-          </resources>
-          EOF
-
           cat << 'EOF' > app/src/main/res/values/strings.xml
           <resources>
               <string name="app_name">Pejabat</string>
           </resources>
           EOF
 
-          cat << 'EOF' > app/src/main/res/values/styles.xml
-          <resources>
-              <style name="SplashTheme" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
-                  <item name="android:windowBackground">@drawable/splash_screen</item>
-                  <item name="android:statusBarColor">@color/splash_bg</item>
-                  <item name="android:navigationBarColor">@color/splash_bg</item>
-              </style>
-          </resources>
-          EOF
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const zlib = require("zlib");
 
-          cat << 'EOF' > app/src/main/res/drawable/splash_screen.xml
-          <?xml version="1.0" encoding="utf-8"?>
-          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-              <item android:drawable="@color/splash_bg" />
-              <item>
-                  <bitmap
-                      android:gravity="center"
-                      android:src="@drawable/splash_logo" />
-              </item>
-          </layer-list>
-          EOF
+            function crc32(buf) {
+              let c = 0xffffffff;
+              for (let i = 0; i < buf.length; i++) {
+                c ^= buf[i];
+                for (let k = 0; k < 8; k++) {
+                  c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+                }
+              }
+              return (c ^ 0xffffffff) >>> 0;
+            }
 
-          # 1. Cari fail ikon dalam repositori (utamakan pwa-192x192.png)
-          ICON_SRC=$(find "$GITHUB_WORKSPACE" -maxdepth 4 -type f \( \
-            -iname "pwa-192x192.png" -o \
-            -iname "icon-192x192.png" -o \
-            -iname "icon-192.png" -o \
-            -iname "apple-touch-icon.png" -o \
-            -iname "logo.png" -o \
-            -iname "icon.png" \
-          \) ! -path "*/node_modules/*" ! -path "*/pejabat-project/*" -print -quit)
+            function chunk(type, data) {
+              const len = Buffer.alloc(4);
+              len.writeUInt32BE(data.length, 0);
+              const typeBuf = Buffer.from(type, "ascii");
+              const crcBuf = Buffer.alloc(4);
+              crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
+              return Buffer.concat([len, typeBuf, data, crcBuf]);
+            }
 
-          if [ -n "$ICON_SRC" ] && [ -f "$ICON_SRC" ]; then
-            echo "Menggunakan ikon repositori: $ICON_SRC"
-            for folder in mipmap-mdpi mipmap-hdpi mipmap-xhdpi mipmap-xxhdpi mipmap-xxxhdpi; do
-              mkdir -p "app/src/main/res/$folder"
-              cp "$ICON_SRC" "app/src/main/res/$folder/ic_launcher.png"
-              cp "$ICON_SRC" "app/src/main/res/$folder/ic_launcher_round.png"
-            done
-          else
-            echo "Amaran: Tiada fail ikon PNG ditemui dalam repositori, menjana ikon lalai Pejabat..."
-            node -e '
-              const fs = require("fs");
-              const path = require("path");
-              const zlib = require("zlib");
-
-              function crc32(buf) {
-                let c = 0xffffffff;
-                for (let i = 0; i < buf.length; i++) {
-                  c ^= buf[i];
-                  for (let k = 0; k < 8; k++) {
-                    c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
+            function makePejabatPng(size) {
+              const raw = Buffer.alloc(size * (1 + size * 4));
+              for (let y = 0; y < size; y++) {
+                const rowStart = y * (1 + size * 4);
+                raw[rowStart] = 0;
+                for (let x = 0; x < size; x++) {
+                  const px = rowStart + 1 + x * 4;
+                  const nx = x / size - 0.5;
+                  const ny = y / size - 0.5;
+                  const dist = Math.sqrt(nx * nx + ny * ny);
+                  const diamond = Math.abs(nx) + Math.abs(ny);
+                  const isRing = dist >= 0.28 && dist <= 0.36;
+                  const isCore = diamond <= 0.16;
+                  if (isRing || isCore) {
+                    raw[px] = 255;
+                    raw[px + 1] = 255;
+                    raw[px + 2] = 255;
+                    raw[px + 3] = 255;
+                  } else {
+                    raw[px] = 24;
+                    raw[px + 1] = 24;
+                    raw[px + 2] = 48;
+                    raw[px + 3] = 255;
                   }
                 }
-                return (c ^ 0xffffffff) >>> 0;
               }
+              const ihdr = Buffer.alloc(13);
+              ihdr.writeUInt32BE(size, 0);
+              ihdr.writeUInt32BE(size, 4);
+              ihdr[8] = 8;
+              ihdr[9] = 6;
+              ihdr[10] = 0;
+              ihdr[11] = 0;
+              ihdr[12] = 0;
+              return Buffer.concat([
+                Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+                chunk("IHDR", ihdr),
+                chunk("IDAT", zlib.deflateSync(raw)),
+                chunk("IEND", Buffer.alloc(0))
+              ]);
+            }
 
-              function chunk(type, data) {
-                const len = Buffer.alloc(4);
-                len.writeUInt32BE(data.length, 0);
-                const typeBuf = Buffer.from(type, "ascii");
-                const crcBuf = Buffer.alloc(4);
-                crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
-                return Buffer.concat([len, typeBuf, data, crcBuf]);
-              }
+            const sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192
+            };
 
-              function makePejabatPng(size) {
-                const raw = Buffer.alloc(size * (1 + size * 4));
-                for (let y = 0; y < size; y++) {
-                  const rowStart = y * (1 + size * 4);
-                  raw[rowStart] = 0;
-                  for (let x = 0; x < size; x++) {
-                    const px = rowStart + 1 + x * 4;
-                    const nx = x / size - 0.5;
-                    const ny = y / size - 0.5;
-                    const dist = Math.sqrt(nx * nx + ny * ny);
-                    const diamond = Math.abs(nx) + Math.abs(ny);
-                    const isRing = dist >= 0.28 && dist <= 0.36;
-                    const isCore = diamond <= 0.16;
-                    if (isRing || isCore) {
-                      raw[px] = 255;
-                      raw[px + 1] = 255;
-                      raw[px + 2] = 255;
-                      raw[px + 3] = 255;
-                    } else {
-                      raw[px] = 24;
-                      raw[px + 1] = 24;
-                      raw[px + 2] = 48;
-                      raw[px + 3] = 255;
-                    }
-                  }
-                }
-                const ihdr = Buffer.alloc(13);
-                ihdr.writeUInt32BE(size, 0);
-                ihdr.writeUInt32BE(size, 4);
-                ihdr[8] = 8;
-                ihdr[9] = 6;
-                ihdr[10] = 0;
-                ihdr[11] = 0;
-                ihdr[12] = 0;
-                return Buffer.concat([
-                  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-                  chunk("IHDR", ihdr),
-                  chunk("IDAT", zlib.deflateSync(raw)),
-                  chunk("IEND", Buffer.alloc(0))
-                ]);
-              }
-
-              const sizes = {
-                "mipmap-mdpi": 48,
-                "mipmap-hdpi": 72,
-                "mipmap-xhdpi": 96,
-                "mipmap-xxhdpi": 144,
-                "mipmap-xxxhdpi": 192
-              };
-
-              for (const [folder, sz] of Object.entries(sizes)) {
-                const dir = path.join("app/src/main/res", folder);
-                fs.mkdirSync(dir, { recursive: true });
-                const png = makePejabatPng(sz);
-                fs.writeFileSync(path.join(dir, "ic_launcher.png"), png);
-                fs.writeFileSync(path.join(dir, "ic_launcher_round.png"), png);
-              }
-            '
-          fi
-
-          # 2. Cari fail pwa-512x512.png untuk Splash Screen
-          SPLASH_SRC=$(find "$GITHUB_WORKSPACE" -maxdepth 4 -type f \( \
-            -iname "pwa-512x512.png" -o \
-            -iname "icon-512x512.png" -o \
-            -iname "icon-512.png" \
-          \) ! -path "*/node_modules/*" ! -path "*/pejabat-project/*" -print -quit)
-
-          if [ -n "$SPLASH_SRC" ] && [ -f "$SPLASH_SRC" ]; then
-            echo "Menggunakan logo splash screen repositori: $SPLASH_SRC"
-            cp "$SPLASH_SRC" "app/src/main/res/drawable/splash_logo.png"
-          else
-            echo "Menggunakan ikon aplikasi sebagai splash screen..."
-            cp "app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" "app/src/main/res/drawable/splash_logo.png"
-          fi
+            for (const [folder, sz] of Object.entries(sizes)) {
+              const dir = path.join("app/src/main/res", folder);
+              fs.mkdirSync(dir, { recursive: true });
+              const png = makePejabatPng(sz);
+              fs.writeFileSync(path.join(dir, "ic_launcher.png"), png);
+              fs.writeFileSync(path.join(dir, "ic_launcher_round.png"), png);
+            }
+          '
 
           cat << 'EOF' > app/src/main/AndroidManifest.xml
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
@@ -317,7 +250,7 @@ jobs:
                   android:supportsRtl="true"
                   android:usesCleartextTraffic="true"
                   android:requestLegacyExternalStorage="true"
-                  android:theme="@style/SplashTheme">
+                  android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
                   <activity
                       android:name=".MainActivity"
                       android:exported="true"
@@ -378,7 +311,7 @@ jobs:
                   requestStoragePermissions();
 
                   webView = new WebView(this);
-                  webView.setBackgroundColor(Color.parseColor("#181830"));
+                  webView.setBackgroundColor(Color.WHITE);
                   webView.setKeepScreenOn(true);
 
                   CookieManager cookieManager = CookieManager.getInstance();
@@ -462,12 +395,6 @@ jobs:
                               triedFallback = true;
                               view.loadUrl("https://pejabat.org/");
                           }
-                      }
-
-                      @Override
-                      public void onPageFinished(WebView view, String url) {
-                          super.onPageFinished(view, url);
-                          view.setBackgroundColor(Color.WHITE);
                       }
                   });
 

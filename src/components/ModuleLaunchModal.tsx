@@ -334,23 +334,23 @@ export const ModuleLaunchModal: React.FC<ModuleLaunchModalProps> = ({
           </span>
         </div>
 
+        <input
+          ref={deviceFileInputRef}
+          type="file"
+          accept={DEVICE_FILE_ACCEPT_BY_MODULE[targetModule]}
+          onChange={handleDeviceFileChange}
+          className="hidden"
+          aria-label={`Pilih fail peranti untuk ${meta.name}`}
+        />
+
         {/* Body: 2x2 Pastel Cards Grid (Buka yang Lalu, Buat Baharu, Buka Laci, Buka Fail Peranti) */}
-        <div className="p-4 sm:p-6 bg-[#FFFDF4] space-y-3.5">
+        <div className="p-4 sm:p-5 bg-[#FFFDF4] space-y-3">
           {friendlyNotice && (
             <div className="bg-[#FDF4F5] border border-[#F5BFC6] rounded-2xl px-3.5 py-2.5 flex items-start gap-2 text-[#7F1D1D] text-xs font-bold">
               <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626]" />
               <span>{friendlyNotice}</span>
             </div>
           )}
-
-          <input
-            ref={deviceFileInputRef}
-            type="file"
-            accept={DEVICE_FILE_ACCEPT_BY_MODULE[targetModule]}
-            onChange={handleDeviceFileChange}
-            className="hidden"
-            aria-label={`Pilih fail peranti untuk ${meta.name}`}
-          />
 
           <div className="grid grid-cols-2 gap-3 sm:gap-3.5">
             {/* 1. Buka yang Lalu */}
