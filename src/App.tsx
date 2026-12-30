@@ -130,6 +130,7 @@ import {
   loadProfileSessionState,
   runAutoPejabatBackup,
 } from './utils/pejabatBackup';
+import { useAlwaysOnDisplay } from './utils/wakeLock';
 
 const STORAGE_KEYS = {
   WORKS: 'pejabat_my_saved_works_v1',
@@ -358,8 +359,7 @@ export default function App() {
     };
   }, []);
 
-  // Mandatory Permissions State (Background, Calendar, Notifications)
-  // If any of the 3 is false, user is forced to enable/allow before using the app
+  // Mandatory Permissions State (Background, Calendar, Notifications) + Always-On Display & Device Folder
   const [appPermissions, setAppPermissions] = useState<PejabatPermissionsState>(
     () => {
       try {
@@ -370,6 +370,11 @@ export default function App() {
             background: Boolean(parsed.background),
             calendar: Boolean(parsed.calendar),
             notifications: Boolean(parsed.notifications),
+            alwaysOnDisplay:
+              parsed.alwaysOnDisplay !== undefined
+                ? Boolean(parsed.alwaysOnDisplay)
+                : true,
+            deviceFolder: Boolean(parsed.deviceFolder),
           };
         }
       } catch {
@@ -383,9 +388,17 @@ export default function App() {
         background: false,
         calendar: false,
         notifications: browserNotifGranted,
+        alwaysOnDisplay: true,
+        deviceFolder: false,
       };
     }
   );
+
+  // Keep screen awake whenever app is open (especially prioritized in Layar)
+  useAlwaysOnDisplay({
+    enabled: !isTerminated && (appPermissions.alwaysOnDisplay ?? true),
+    highPriority: !isWelcomeScreenOpen && activeModule === 'layar',
+  });
 
   useEffect(() => {
     try {
@@ -1761,7 +1774,16 @@ export default function App() {
     setUserProfile(restored.userProfile);
     setTextScale(restored.textScale);
     if (restored.permissions) {
-      setAppPermissions(restored.permissions);
+      setAppPermissions({
+        background: Boolean(restored.permissions.background),
+        calendar: Boolean(restored.permissions.calendar),
+        notifications: Boolean(restored.permissions.notifications),
+        alwaysOnDisplay:
+          restored.permissions.alwaysOnDisplay !== undefined
+            ? Boolean(restored.permissions.alwaysOnDisplay)
+            : true,
+        deviceFolder: Boolean(restored.permissions.deviceFolder),
+      });
     }
     if (restored.activeDrafts.lembar) setCurrentLembar(restored.activeDrafts.lembar);
     if (restored.activeDrafts.surat) setCurrentSurat(restored.activeDrafts.surat);
@@ -2028,7 +2050,7 @@ export default function App() {
             }`}
           >
             <img
-              src="./assets/aistudio/IMG_20261117_225201_8c5f5d4d.jpg"
+              src="./assets/aistudio/Kanvas_Lukis_Baharu_1c92800e.png"
               alt="Pejabat"
               className="w-8 h-8 rounded-xl object-cover shadow-sm shrink-0"
             />
@@ -2605,6 +2627,7 @@ export default function App() {
             memoTasks={memoTasks}
             textScale={textScale}
             permissions={appPermissions}
+            onUpdatePermissions={setAppPermissions}
             activeDrafts={{
               lembar: currentLembar,
               surat: currentSurat,
@@ -2829,6 +2852,18 @@ export default function App() {
             onHasUploadedMediaChange={setLayarHasUploadedMedia}
             registerFlushSave={registerLayarFlushSave}
             onOpenLaciVideoDrafts={() => handleLaunchOpenLaci('layar')}
+            alwaysOnDisplayEnabled={appPermissions.alwaysOnDisplay ?? true}
+            onToggleAlwaysOnDisplay={() =>
+              setAppPermissions((prev) => ({
+                ...prev,
+                alwaysOnDisplay: !(prev.alwaysOnDisplay ?? true),
+              }))
+            }
+            onDeviceFolderGranted={() =>
+              setAppPermissions((prev) =>
+                prev.deviceFolder ? prev : { ...prev, deviceFolder: true }
+              )
+            }
           />
         )}
 

@@ -12,9 +12,9 @@
  * 7. Windows PWA Widgets lifecycle (`widgetinstall`, `widgetuninstall`, `widgetresume`, `widgetclick`).
  */
 
-const CACHE_VERSION = 'v6';
-const CACHE_NAME = 'pejabat-pwa-cache-v6';
-const RUNTIME_CACHE = 'pejabat-runtime-cache-v6';
+const CACHE_VERSION = 'v7';
+const CACHE_NAME = 'pejabat-pwa-cache-v7';
+const RUNTIME_CACHE = 'pejabat-runtime-cache-v7';
 const SHARE_TARGET_CACHE = 'pejabat-share-target-v1';
 
 // Aset teras statik (laluan relatif supaya serasi di root Netlify & sub-laluan GitHub Pages)
@@ -32,7 +32,7 @@ const CORE_PRECACHE_URLS = [
   './pejabat-notif-icon.svg',
   './widgets/pejabat-widget-template.json',
   './widgets/pejabat-widget-data.json',
-  './assets/aistudio/IMG_20261117_225201_8c5f5d4d.jpg',
+  './assets/aistudio/Kanvas_Lukis_Baharu_1c92800e.png',
 ];
 
 // Disuntik secara automatik semasa `vite build` dengan fail JS/CSS ber-hash dari dist/assets/

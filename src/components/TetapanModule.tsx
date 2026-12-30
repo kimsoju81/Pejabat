@@ -21,6 +21,9 @@ import {
   Home,
   Table,
   Layers,
+  Sun,
+  FolderOpen,
+  Unlink,
 } from 'lucide-react';
 import {
   UserProfile,
@@ -42,6 +45,18 @@ import {
 import { PejabatPermissionsState } from './MandatoryPermissionsGate';
 import { ensurePersistentProfileId } from '../utils/pejabatBackup';
 import { PejabatProfileCard } from './PejabatProfileCard';
+import {
+  requestScreenWakeLock,
+  releaseScreenWakeLock,
+} from '../utils/wakeLock';
+import {
+  ConnectedDeviceFolderInfo,
+  connectDeviceFolderWithPicker,
+  disconnectDeviceFolder,
+  getConnectedFolderInfo,
+  registerWebkitDirectoryFiles,
+  subscribeDeviceFolderChange,
+} from '../utils/deviceFolderAccess';
 
 export type TetapanTabId = 'profil' | 'aturan' | 'tnc' | 'sumbangan';
 
@@ -519,6 +534,7 @@ export const KalenderModule: React.FC<KalenderModuleProps> = ({
                 type="button"
                 onClick={() =>
                   onUpdatePermissions({
+                    ...permissions,
                     background: false,
                     calendar: false,
                     notifications: false,
@@ -990,6 +1006,17 @@ export const TetapanModule: React.FC<TetapanModuleProps> = ({
   const [confirmReset, setConfirmReset] = useState(false);
   const [copiedAccNotice, setCopiedAccNotice] = useState(false);
   const [copiedTngNotice, setCopiedTngNotice] = useState(false);
+  const [connectedFolder, setConnectedFolder] =
+    useState<ConnectedDeviceFolderInfo | null>(() => getConnectedFolderInfo());
+  const [folderStatusNote, setFolderStatusNote] = useState<string | null>(null);
+  const folderFallbackInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setConnectedFolder(getConnectedFolderInfo());
+    return subscribeDeviceFolderChange(() => {
+      setConnectedFolder(getConnectedFolderInfo());
+    });
+  }, []);
 
   useEffect(() => {
     setActiveTab(initialTab);
@@ -998,6 +1025,56 @@ export const TetapanModule: React.FC<TetapanModuleProps> = ({
   useEffect(() => {
     setFormState(userProfile);
   }, [userProfile]);
+
+  const handleToggleAlwaysOnDisplay = async () => {
+    const nextEnabled = !(permissions?.alwaysOnDisplay ?? true);
+    if (nextEnabled) {
+      await requestScreenWakeLock();
+    } else {
+      await releaseScreenWakeLock();
+    }
+    if (onUpdatePermissions) {
+      onUpdatePermissions({
+        background: Boolean(permissions?.background),
+        calendar: Boolean(permissions?.calendar),
+        notifications: Boolean(permissions?.notifications),
+        alwaysOnDisplay: nextEnabled,
+        deviceFolder: permissions?.deviceFolder,
+      });
+    }
+  };
+
+  const handleSelectDeviceFolderSetting = async () => {
+    setFolderStatusNote(null);
+    const res = await connectDeviceFolderWithPicker();
+    if (res.cancelled) return;
+    if (res.fallbackRequired) {
+      if (folderFallbackInputRef.current) {
+        folderFallbackInputRef.current.value = '';
+        folderFallbackInputRef.current.click();
+      }
+      return;
+    }
+    if (res.ok && res.info) {
+      setConnectedFolder(res.info);
+      setFolderStatusNote(`Folder "${res.info.folderName}" berjaya disambungkan.`);
+      if (onUpdatePermissions) {
+        onUpdatePermissions({
+          background: Boolean(permissions?.background),
+          calendar: Boolean(permissions?.calendar),
+          notifications: Boolean(permissions?.notifications),
+          alwaysOnDisplay: permissions?.alwaysOnDisplay ?? true,
+          deviceFolder: true,
+        });
+      }
+    }
+  };
+
+  const handleDisconnectDeviceFolderSetting = async () => {
+    await disconnectDeviceFolder();
+    setConnectedFolder(null);
+    setFolderStatusNote('Sambungan folder peranti telah diputuskan.');
+  };
 
   const handleSelectTab = (tab: TetapanTabId) => {
     setActiveTab(tab);
@@ -1207,8 +1284,109 @@ export const TetapanModule: React.FC<TetapanModuleProps> = ({
             )}
           </div>
 
-          {/* 3. Status Kebenaran Wajib Sistem (Required Permissions) */}
-          <div className="rounded-[24px] border border-indigo-200 bg-white/95 shadow-sm p-5 sm:p-6 space-y-3">
+          {/* 3. Always-On Display & Akses Folder Peranti */}
+          <div className="rounded-[24px] border border-indigo-200 bg-white/95 shadow-sm p-5 sm:p-6 space-y-4">
+            <input
+              ref={folderFallbackInputRef}
+              type="file"
+              multiple
+              // @ts-expect-error webkitdirectory supported on Chromium / WebKit / Android WebViews
+              webkitdirectory=""
+              directory=""
+              onChange={(e) => {
+                const fileList = e.target.files;
+                if (!fileList || fileList.length === 0) return;
+                const info = registerWebkitDirectoryFiles(fileList, 'laci');
+                if (folderFallbackInputRef.current) {
+                  folderFallbackInputRef.current.value = '';
+                }
+                if (info) {
+                  setConnectedFolder(info);
+                  setFolderStatusNote(
+                    `Folder "${info.folderName}" disambungkan (${info.fileCount || 0} fail).`
+                  );
+                  onUpdatePermissions?.({
+                    background: Boolean(permissions?.background),
+                    calendar: Boolean(permissions?.calendar),
+                    notifications: Boolean(permissions?.notifications),
+                    alwaysOnDisplay: permissions?.alwaysOnDisplay ?? true,
+                    deviceFolder: true,
+                  });
+                }
+              }}
+              className="hidden"
+            />
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-indigo-100">
+              <div className="space-y-1">
+                <h4 className="text-base font-extrabold text-[#040D54] flex items-center gap-2">
+                  <Sun className="w-4 h-4 text-[#0EA5E9]" />
+                  <span>Always-On Display (Skrin Sentiasa Aktif)</span>
+                </h4>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Kekalkan skrin menyala semasa menggunakan Pejabat, terutama ketika menyunting dan mengeksport video dalam modul Layar.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={permissions?.alwaysOnDisplay ?? true}
+                onClick={() => void handleToggleAlwaysOnDisplay()}
+                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-extrabold transition-colors shrink-0 cursor-pointer ${
+                  (permissions?.alwaysOnDisplay ?? true)
+                    ? 'bg-[#179448] text-white shadow-xs'
+                    : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                }`}
+              >
+                {(permissions?.alwaysOnDisplay ?? true) ? 'Aktif' : 'Dimatikan'}
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="space-y-1">
+                <h4 className="text-base font-extrabold text-[#040D54] flex items-center gap-2">
+                  <FolderOpen className="w-4 h-4 text-[#7C3AED]" />
+                  <span>Akses Folder Peranti</span>
+                </h4>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {connectedFolder
+                    ? `Folder aktif: ${connectedFolder.folderName}`
+                    : 'Sambungkan folder peranti untuk membuka fail dengan pantas dan menyimpan hasil eksport terus ke folder pilihan.'}
+                </p>
+              </div>
+
+              {folderStatusNote && (
+                <p className="text-[11px] font-semibold text-[#1E40AF] bg-[#EEF2FF] px-3 py-1.5 rounded-xl border border-indigo-200">
+                  {folderStatusNote}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleSelectDeviceFolderSetting()}
+                  className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-[#7C3AED] hover:bg-[#6D28D9] text-white text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>
+                    {connectedFolder ? 'Tukar Folder Peranti' : 'Pilih Folder Peranti'}
+                  </span>
+                </button>
+                {connectedFolder && (
+                  <button
+                    type="button"
+                    onClick={() => void handleDisconnectDeviceFolderSetting()}
+                    className="min-h-[42px] px-3 py-2 rounded-xl border border-indigo-200 bg-white hover:bg-rose-50 text-xs font-bold text-slate-700 hover:text-rose-600 flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Unlink className="w-3.5 h-3.5" />
+                    <span>Putuskan</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* 4. Status Kebenaran Wajib Sistem (Required Permissions) */}
+          <div className="rounded-[24px] border border-indigo-200 bg-white/95 shadow-sm p-5 sm:p-6 space-y-3 md:col-span-2">
             <h4 className="text-base font-extrabold text-[#040D54]">
               Status Kebenaran Wajib Sistem (Required Permissions)
             </h4>
@@ -1225,10 +1403,36 @@ export const TetapanModule: React.FC<TetapanModuleProps> = ({
                   {permissions?.calendar ? 'ALLOWED' : 'REQUIRED'}
                 </span>
               </div>
-              <div className="flex items-center justify-between py-1.5">
+              <div className="flex items-center justify-between py-1.5 border-b border-indigo-100">
                 <span>3. Notifications (Drawer Telefon):</span>
                 <span className="font-bold text-emerald-700">
                   {permissions?.notifications ? 'ALLOWED' : 'REQUIRED'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-1.5 border-b border-indigo-100">
+                <span>4. Always-On Display (Skrin Aktif):</span>
+                <span
+                  className={`font-bold ${
+                    (permissions?.alwaysOnDisplay ?? true)
+                      ? 'text-emerald-700'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  {(permissions?.alwaysOnDisplay ?? true) ? 'ALLOWED' : 'OFF'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between py-1.5">
+                <span>5. Akses Folder Peranti:</span>
+                <span
+                  className={`font-bold ${
+                    permissions?.deviceFolder || connectedFolder
+                      ? 'text-emerald-700'
+                      : 'text-amber-600'
+                  }`}
+                >
+                  {permissions?.deviceFolder || connectedFolder
+                    ? 'ALLOWED'
+                    : 'OPTIONAL'}
                 </span>
               </div>
             </div>
@@ -1238,6 +1442,7 @@ export const TetapanModule: React.FC<TetapanModuleProps> = ({
                   type="button"
                   onClick={() =>
                     onUpdatePermissions({
+                      ...permissions,
                       background: false,
                       calendar: false,
                       notifications: false,

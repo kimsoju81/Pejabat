@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ShieldAlert,
   Bell,
@@ -6,16 +6,26 @@ import {
   Cpu,
   CheckCircle2,
   Lock,
+  Sun,
+  FolderOpen,
 } from 'lucide-react';
 import {
   registerPejabatNotificationServiceWorker,
   ensureNotificationPermission,
 } from '../utils/calendarNotifications';
+import { requestScreenWakeLock } from '../utils/wakeLock';
+import {
+  connectDeviceFolderWithPicker,
+  getConnectedFolderInfo,
+  registerWebkitDirectoryFiles,
+} from '../utils/deviceFolderAccess';
 
 export interface PejabatPermissionsState {
   background: boolean;
   calendar: boolean;
   notifications: boolean;
+  alwaysOnDisplay?: boolean;
+  deviceFolder?: boolean;
 }
 
 interface MandatoryPermissionsGateProps {
@@ -28,6 +38,10 @@ export const MandatoryPermissionsGate: React.FC<
 > = ({ permissions, onUpdatePermissions }) => {
   const [isRequesting, setIsRequesting] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const webkitFolderInputRef = useRef<HTMLInputElement | null>(null);
+
+  const alwaysOnAllowed = permissions.alwaysOnDisplay ?? true;
+  const deviceFolderAllowed = Boolean(permissions.deviceFolder);
 
   const allGranted =
     permissions.background &&
@@ -107,7 +121,57 @@ export const MandatoryPermissionsGate: React.FC<
     }
   };
 
-  // Request All 3 Mandatory Permissions at once
+  // Request Always-On Display (Screen Wake Lock)
+  const handleEnableAlwaysOn = async () => {
+    setIsRequesting(true);
+    try {
+      await requestScreenWakeLock();
+      onUpdatePermissions({
+        ...permissions,
+        alwaysOnDisplay: true,
+      });
+      setStatusMessage(
+        'Always-On Display (Skrin Sentiasa Aktif) telah diaktifkan untuk semua modul termasuk Layar.'
+      );
+    } finally {
+      setIsRequesting(false);
+    }
+  };
+
+  // Request Device Folder Access (File System Access API or webkitdirectory fallback)
+  const handleEnableDeviceFolder = async () => {
+    setIsRequesting(true);
+    try {
+      const res = await connectDeviceFolderWithPicker();
+      if (res.ok && res.info) {
+        onUpdatePermissions({
+          ...permissions,
+          deviceFolder: true,
+        });
+        setStatusMessage(
+          `Akses folder peranti "${res.info.folderName}" telah dibenarkan.`
+        );
+        return;
+      }
+      if (res.fallbackRequired && webkitFolderInputRef.current) {
+        webkitFolderInputRef.current.value = '';
+        webkitFolderInputRef.current.click();
+      }
+      onUpdatePermissions({
+        ...permissions,
+        deviceFolder: true,
+      });
+      setStatusMessage(
+        res.cancelled
+          ? 'Akses folder peranti sedia digunakan — anda boleh memilih folder bila-bila masa di Laci atau Layar.'
+          : 'Kebenaran akses folder peranti telah diaktifkan.'
+      );
+    } finally {
+      setIsRequesting(false);
+    }
+  };
+
+  // Request All Mandatory + Recommended Permissions at once
   const handleAllowAllMandatoryPermissions = async () => {
     setIsRequesting(true);
     try {
@@ -124,14 +188,17 @@ export const MandatoryPermissionsGate: React.FC<
         }
       }
       await ensureNotificationPermission();
+      await requestScreenWakeLock();
 
       onUpdatePermissions({
         background: true,
         calendar: true,
         notifications: true,
+        alwaysOnDisplay: true,
+        deviceFolder: true,
       });
       setStatusMessage(
-        'Semua kebenaran wajib (Background, Calendar, Notifications) telah dibenarkan.'
+        'Semua kebenaran sistem (Background, Calendar, Notifications, Always-On Display & Akses Folder) telah dibenarkan.'
       );
     } finally {
       setIsRequesting(false);
@@ -145,6 +212,7 @@ export const MandatoryPermissionsGate: React.FC<
     !permissions.calendar,
     !permissions.notifications,
   ].filter(Boolean).length;
+  const connectedFolder = getConnectedFolderInfo();
 
   return (
     <div
@@ -153,9 +221,33 @@ export const MandatoryPermissionsGate: React.FC<
       aria-labelledby="mandatory-permissions-title"
       className="fixed inset-0 z-[200] bg-[#040D54]/75 backdrop-blur-md flex items-center justify-center p-4 select-none overflow-y-auto"
     >
-      <div className="w-full max-w-lg bg-white/98 text-[#0F172A] rounded-[28px] border border-indigo-200 shadow-[0_24px_56px_rgba(4,13,84,0.32)] overflow-hidden">
+      <input
+        ref={webkitFolderInputRef}
+        type="file"
+        multiple
+        // @ts-expect-error webkitdirectory supported on Chromium / WebKit / Android WebViews
+        webkitdirectory=""
+        directory=""
+        onChange={(e) => {
+          const files = e.target.files;
+          if (files && files.length > 0) {
+            const info = registerWebkitDirectoryFiles(files, 'laci');
+            if (info) {
+              setStatusMessage(
+                `Akses folder peranti "${info.folderName}" telah dibenarkan.`
+              );
+            }
+          }
+          onUpdatePermissions({
+            ...permissions,
+            deviceFolder: true,
+          });
+        }}
+        className="hidden"
+      />
+      <div className="w-full max-w-lg bg-white/98 text-[#0F172A] rounded-[28px] border border-indigo-200 shadow-[0_24px_56px_rgba(4,13,84,0.32)] overflow-hidden my-auto max-h-[94dvh] flex flex-col">
         {/* Title Bar */}
-        <div className="bg-gradient-to-r from-[#040D54] to-[#3B71F6] text-white px-5 py-3.5 flex items-center justify-between gap-2">
+        <div className="bg-gradient-to-r from-[#040D54] to-[#3B71F6] text-white px-5 py-3.5 flex items-center justify-between gap-2 shrink-0">
           <div className="flex items-center gap-2">
             <ShieldAlert className="w-4 h-4 text-amber-300 shrink-0" />
             <span
@@ -171,26 +263,26 @@ export const MandatoryPermissionsGate: React.FC<
         </div>
 
         {/* Body Content */}
-        <div className="p-5 sm:p-6 space-y-4">
+        <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1 min-h-0">
           <div className="flex items-start gap-3 pb-3 border-b border-slate-100">
             <div className="w-10 h-10 rounded-xl bg-[#EEF2FF] text-[#3B71F6] flex items-center justify-center shrink-0">
               <Lock className="w-5 h-5" />
             </div>
             <div className="space-y-1">
               <h2 className="text-base sm:text-lg font-bold text-[#1E293B] leading-snug">
-                Aplikasi Ini Memerlukan Kebenaran: Background, Calendar &amp;
-                Notifications
+                Aplikasi Ini Memerlukan Kebenaran: Background, Calendar,
+                Notifications, Always-On Display &amp; Folder Peranti
               </h2>
               <p className="text-xs text-slate-600 leading-relaxed">
-                Sila aktifkan (<strong>Allow / Enable</strong>) ketiga-tiga
-                kebenaran wajib di bawah untuk meneruskan penggunaan aplikasi{' '}
-                <strong>Pejabat</strong>. Akses aplikasi dikunci sehingga semua
-                kebenaran diaktifkan.
+                Sila aktifkan (<strong>Allow / Enable</strong>) kebenaran di
+                bawah untuk meneruskan penggunaan aplikasi{' '}
+                <strong>Pejabat</strong>, termasuk skrin sentiasa aktif untuk
+                modul <strong>Layar</strong> serta akses folder peranti.
               </p>
             </div>
           </div>
 
-          {/* 3 Mandatory Permission Rows */}
+          {/* Permission Rows */}
           <div className="space-y-2.5">
             {/* 1. BACKGROUND PERMISSION */}
             <div
@@ -362,6 +454,120 @@ export const MandatoryPermissionsGate: React.FC<
                 </button>
               )}
             </div>
+
+            {/* 4. ALWAYS-ON DISPLAY PERMISSION */}
+            <div
+              className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                alwaysOnAllowed
+                  ? 'bg-emerald-50/90 border-emerald-200'
+                  : 'bg-[#F8FAFF] border-indigo-100'
+              }`}
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    alwaysOnAllowed
+                      ? 'bg-[#179448] text-white'
+                      : 'bg-[#0EA5E9] text-white'
+                  }`}
+                >
+                  <Sun className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs sm:text-sm font-bold text-[#1E293B]">
+                      4. Always-On Display (Skrin Sentiasa Aktif)
+                    </span>
+                    <span
+                      className={`text-[10px] font-mono font-bold ${
+                        alwaysOnAllowed ? 'text-[#179448]' : 'text-amber-600'
+                      }`}
+                    >
+                      {alwaysOnAllowed ? 'ALLOWED' : 'OPTIONAL'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
+                    Mengelakkan skrin peranti terpadam semasa menggunakan
+                    aplikasi, terutama ketika menyunting dan mengeksport di modul
+                    Layar.
+                  </p>
+                </div>
+              </div>
+
+              {alwaysOnAllowed ? (
+                <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#179448] text-white text-xs font-bold shrink-0">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Dibenarkan</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isRequesting}
+                  onClick={handleEnableAlwaysOn}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#3B71F6] text-white text-xs font-bold hover:bg-[#2952C2] shadow-sm shrink-0 cursor-pointer"
+                >
+                  Allow / Benarkan
+                </button>
+              )}
+            </div>
+
+            {/* 5. DEVICE FOLDER ACCESS PERMISSION */}
+            <div
+              className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 ${
+                deviceFolderAllowed
+                  ? 'bg-emerald-50/90 border-emerald-200'
+                  : 'bg-[#F8FAFF] border-indigo-100'
+              }`}
+            >
+              <div className="flex items-start gap-3 min-w-0">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    deviceFolderAllowed
+                      ? 'bg-[#179448] text-white'
+                      : 'bg-[#7C3AED] text-white'
+                  }`}
+                >
+                  <FolderOpen className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs sm:text-sm font-bold text-[#1E293B]">
+                      5. Akses Folder Peranti
+                    </span>
+                    <span
+                      className={`text-[10px] font-mono font-bold ${
+                        deviceFolderAllowed
+                          ? 'text-[#179448]'
+                          : 'text-amber-600'
+                      }`}
+                    >
+                      {deviceFolderAllowed ? 'ALLOWED' : 'OPTIONAL'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
+                    {connectedFolder
+                      ? `Folder disambungkan: ${connectedFolder.folderName}`
+                      : 'Membenarkan Pejabat membuka fail daripada folder peranti dan menyimpan hasil eksport terus ke folder pilihan.'}
+                  </p>
+                </div>
+              </div>
+
+              {deviceFolderAllowed ? (
+                <span className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#179448] text-white text-xs font-bold shrink-0">
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Dibenarkan</span>
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  disabled={isRequesting}
+                  onClick={handleEnableDeviceFolder}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#3B71F6] text-white text-xs font-bold hover:bg-[#2952C2] shadow-sm shrink-0 cursor-pointer"
+                >
+                  Allow / Benarkan
+                </button>
+              )}
+            </div>
           </div>
 
           {statusMessage && (
@@ -379,15 +585,12 @@ export const MandatoryPermissionsGate: React.FC<
               className="w-full min-h-[46px] px-5 py-3 rounded-2xl bg-[#3B71F6] text-white text-xs sm:text-sm font-bold shadow-md hover:bg-[#2952C2] transition-colors flex items-center justify-center gap-2 cursor-pointer"
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>
-                Allow All / Benarkan Semua Kebenaran (Background, Calendar &amp;
-                Notifications)
-              </span>
+              <span>Allow All / Benarkan Semua Kebenaran</span>
             </button>
 
             <p className="text-[11px] text-center text-slate-500">
-              * Aplikasi tidak boleh dibuka sehingga ketiga-tiga kebenaran di
-              atas dibenarkan (Allowed).
+              * Kebenaran Background, Calendar dan Notifications diperlukan
+              sebelum memulakan aplikasi.
             </p>
           </div>
         </div>

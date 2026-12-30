@@ -17,7 +17,9 @@ import {
   Link2,
   ChevronLeft,
   FileJson,
+  FolderOpen,
 } from 'lucide-react';
+import { DeviceFolderBrowserModal } from './DeviceFolderBrowserModal';
 import {
   ActiveModule,
   INITIAL_USER_PROFILE,
@@ -119,6 +121,7 @@ interface LaciModuleProps {
   memoTasks?: MemoTask[];
   textScale?: TextScaleOption;
   permissions?: PejabatPermissionsState;
+  onUpdatePermissions?: (next: PejabatPermissionsState) => void;
   activeDrafts?: Partial<PejabatActiveDraftsBundle>;
   onRestoreBackupState?: (restored: PejabatRestoredLiveState) => void;
 }
@@ -144,6 +147,7 @@ export const LaciModule: React.FC<LaciModuleProps> = ({
   memoTasks = [],
   textScale = 'Asal',
   permissions,
+  onUpdatePermissions,
   activeDrafts,
   onRestoreBackupState,
 }) => {
@@ -166,6 +170,7 @@ export const LaciModule: React.FC<LaciModuleProps> = ({
   const backupImportInputRef = useRef<HTMLInputElement>(null);
   const backupRefInputRef = useRef<HTMLInputElement>(null);
   const [deviceFileNotice, setDeviceFileNotice] = useState<string | null>(null);
+  const [isFolderBrowserOpen, setIsFolderBrowserOpen] = useState(false);
 
   // Sandaran (Backup & Restore) Modal State — tanpa kata laluan & tanpa ID profil sandaran
   const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
@@ -427,12 +432,7 @@ export const LaciModule: React.FC<LaciModuleProps> = ({
       : viewMode;
 
 
-  const handleOpenDeviceFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const file = files[0];
-    if (fileInputRef.current) fileInputRef.current.value = '';
-
+  const processOpenedDeviceFile = async (file: File) => {
     const validation = validatePejabatFileForContext(file, 'laci');
     if (!validation.valid) {
       setDeviceFileNotice(UNSUPPORTED_FILE_INFO_MESSAGE);
@@ -1002,6 +1002,14 @@ export const LaciModule: React.FC<LaciModuleProps> = ({
     notifyUnsupportedPejabatFile(file.name);
   };
 
+  const handleOpenDeviceFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    const file = files[0];
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    await processOpenedDeviceFile(file);
+  };
+
   // Close pop-up menu when clicking outside
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -1127,6 +1135,17 @@ export const LaciModule: React.FC<LaciModuleProps> = ({
                 className="hidden"
                 accept={ACCEPT_LACI_FILES}
               />
+              <button
+                type="button"
+                onClick={() => setIsFolderBrowserOpen(true)}
+                title="Buka dan layari fail terus daripada folder peranti"
+                aria-label="Buka folder peranti"
+                className="inline-flex min-h-[36px] px-3 py-1.5 rounded-full bg-[#EEF2FF] hover:bg-[#3B71F6] text-[#040D54] hover:text-white text-xs font-bold items-center gap-1.5 transition-colors cursor-pointer shrink-0 shadow-xs active:scale-95"
+              >
+                <FolderOpen className="w-3.5 h-3.5" />
+                <span>Folder</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
@@ -1875,6 +1894,28 @@ export const LaciModule: React.FC<LaciModuleProps> = ({
           </div>
         </div>
       )}
+
+      <DeviceFolderBrowserModal
+        isOpen={isFolderBrowserOpen}
+        onClose={() => setIsFolderBrowserOpen(false)}
+        context="laci"
+        title="Buka Folder Peranti (Laci)"
+        subtitle="Pilih folder di peranti untuk melayari dokumen, gambar, PDF, audio atau video terus ke Pejabat."
+        multiSelect={false}
+        onSelectFiles={(files) => {
+          if (files[0]) {
+            void processOpenedDeviceFile(files[0]);
+          }
+        }}
+        onFolderAccessGranted={(info) => {
+          setDeviceFileNotice(
+            `Folder peranti "${info.folderName}" kini bersambung (${info.fileCount ?? 0} fail).`
+          );
+          if (onUpdatePermissions && permissions && !permissions.deviceFolder) {
+            onUpdatePermissions({ ...permissions, deviceFolder: true });
+          }
+        }}
+      />
     </>
   );
 };

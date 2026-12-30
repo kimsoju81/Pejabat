@@ -895,7 +895,7 @@ export const MainMenuScreen: React.FC<MainMenuScreenProps> = ({
             <div className="w-20 h-20 sm:w-24 sm:h-24 md:w-28 md:h-28 rounded-[22px] md:rounded-[26px] overflow-hidden shadow-[0_8px_20px_rgba(4,13,84,0.22)] bg-[#040D54] shrink-0 flex items-center justify-center">
               {!logoLoadError ? (
                 <img
-                  src="./assets/aistudio/IMG_20261117_225201_8c5f5d4d.jpg"
+                  src="./assets/aistudio/Kanvas_Lukis_Baharu_1c92800e.png"
                   alt="Logo Pejabat"
                   referrerPolicy="no-referrer"
                   onError={() => setLogoLoadError(true)}

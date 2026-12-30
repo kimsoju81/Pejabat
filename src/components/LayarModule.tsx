@@ -60,6 +60,8 @@ import {
   FlipHorizontal2,
   PenTool,
   Eraser,
+  Sun,
+  Unlink,
 } from 'lucide-react';
 import {
   ALL_EXTENDED_EFFECTS,
@@ -297,6 +299,18 @@ import {
   notifyUnsupportedPejabatFile,
   validatePejabatFileForContext,
 } from '../utils/pejabatFileSecurity';
+import {
+  useAlwaysOnDisplay,
+  requestScreenWakeLock,
+} from '../utils/wakeLock';
+import {
+  ConnectedDeviceFolderInfo,
+  disconnectDeviceFolder,
+  getConnectedFolderInfo,
+  saveBlobToConnectedDeviceFolder,
+  subscribeDeviceFolderChange,
+} from '../utils/deviceFolderAccess';
+import { DeviceFolderBrowserModal } from './DeviceFolderBrowserModal';
 
 const LAYAR_OFFLINE_AUTOSAVE_KEY = 'pejabat_layar_project_autosave_v1';
 
@@ -344,6 +358,9 @@ interface LayarModuleProps {
   onHasUploadedMediaChange?: (hasMedia: boolean) => void;
   registerFlushSave?: (fn: (() => Promise<void>) | null) => void;
   onOpenLaciVideoDrafts?: () => void;
+  alwaysOnDisplayEnabled?: boolean;
+  onToggleAlwaysOnDisplay?: () => void;
+  onDeviceFolderGranted?: () => void;
 }
 
 export const PASTEL_CANVAS_COLORS = [
@@ -890,6 +907,9 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
   onHasUploadedMediaChange,
   registerFlushSave,
   onOpenLaciVideoDrafts,
+  alwaysOnDisplayEnabled = true,
+  onToggleAlwaysOnDisplay,
+  onDeviceFolderGranted,
 }) => {
 
   // Project & Canvas Settings (Isolated per unique projectId)
@@ -1107,6 +1127,16 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
   const activeClipDragCleanupRef = useRef<(() => void) | null>(null);
   const [targetSlotForAdd, setTargetSlotForAdd] = useState<LayarLayerSlotIndex | 'base' | null>(null);
   const [isSettingsModalOpen, setIsSettingsModalOpen] = useState<boolean>(false);
+  const [isFolderBrowserOpen, setIsFolderBrowserOpen] = useState<boolean>(false);
+  const [connectedFolderInfo, setConnectedFolderInfo] = useState<ConnectedDeviceFolderInfo | null>(
+    () => getConnectedFolderInfo()
+  );
+  useAlwaysOnDisplay({ enabled: alwaysOnDisplayEnabled, highPriority: true });
+  useEffect(() => {
+    return subscribeDeviceFolderChange(() => {
+      setConnectedFolderInfo(getConnectedFolderInfo());
+    });
+  }, []);
   const [isTitleModalOpen, setIsTitleModalOpen] = useState<boolean>(false);
   const [isTextArtModalOpen, setIsTextArtModalOpen] = useState<boolean>(false);
   const [editingTextArtLayerId, setEditingTextArtLayerId] = useState<string | null>(null);
@@ -4773,6 +4803,9 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
         playheadRef.current = startFrom;
         scrollTimelineToTime(startFrom);
       }
+      if (alwaysOnDisplayEnabled) {
+        void requestScreenWakeLock();
+      }
       try {
         await ensureAudioContext();
       } catch {
@@ -4824,6 +4857,10 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
       return;
     }
 
+    if (alwaysOnDisplayEnabled) {
+      void requestScreenWakeLock();
+    }
+
     const activeCfg: LayarExportSettings = settingsOverride || exportSettings;
     const targetFormat: 'mp4' | 'webm' | 'gif' =
       requestedFormat || (exportFormatChoice === 'gif' ? 'webm' : exportFormatChoice);
@@ -4854,7 +4891,7 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
         .trim()
         .replace(/[^a-zA-Z0-9-_]+/g, '_') || 'layar-video';
 
-    const triggerBlobDownload = (
+    const triggerBlobDownload = async (
       rawBlob: Blob,
       ext: 'mp4' | 'webm' | 'gif',
       customMsg?: string
@@ -4879,6 +4916,19 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
         };
       }
 
+      const mbSize = (strictBlob.size / (1024 * 1024)).toFixed(2);
+      const folderSave = await saveBlobToConnectedDeviceFolder(
+        strictBlob,
+        downloadFileName
+      );
+      if (folderSave.saved) {
+        showToast(
+          customMsg ||
+            `Eksport ${ext.toUpperCase()} selesai & disimpan ke folder "${folderSave.folderName}": ${downloadFileName} (${targetExportDims.width}×${targetExportDims.height}, ${mbSize} MB)`
+        );
+        return;
+      }
+
       const dlRes = triggerReliableBlobDownload(
         strictBlob,
         downloadFileName,
@@ -4892,7 +4942,6 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
         return;
       }
 
-      const mbSize = (strictBlob.size / (1024 * 1024)).toFixed(2);
       console.info(
         `[Layar Export] Saved file: ${downloadFileName} | MIME: ${strictBlob.type} | Size: ${strictBlob.size} bytes`
       );
@@ -5524,7 +5573,7 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
           });
 
           if (gifResult && gifResult.blob.size > 0) {
-            triggerBlobDownload(gifResult.blob, 'gif');
+            await triggerBlobDownload(gifResult.blob, 'gif');
             finishExportCleanup(true);
             return;
           }
@@ -5581,7 +5630,7 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
 
           if (mp4Result && mp4Result.blob.size > 0) {
             const strictMp4Blob = new Blob([mp4Result.blob], { type: 'video/mp4' });
-            triggerBlobDownload(strictMp4Blob, 'mp4');
+            await triggerBlobDownload(strictMp4Blob, 'mp4');
             finishExportCleanup(true);
             return;
           }
@@ -5628,7 +5677,7 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
 
           if (webmResult && webmResult.blob.size > 0) {
             const strictWebmBlob = new Blob([webmResult.blob], { type: 'video/webm' });
-            triggerBlobDownload(strictWebmBlob, 'webm');
+            await triggerBlobDownload(strictWebmBlob, 'webm');
             finishExportCleanup(true);
             return;
           }
@@ -5860,7 +5909,7 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
         const strictBlob = new Blob(chunks, { type: strictTargetMime });
         if (strictBlob.size > 0) {
           setExportProgress(100);
-          triggerBlobDownload(strictBlob, targetFormat);
+          await triggerBlobDownload(strictBlob, targetFormat);
         } else {
           showToast(
             `Ralat: Fail video .${targetFormat} (${strictTargetMime}) menghasilkan 0-bait.`
@@ -8450,6 +8499,13 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
         .trim()
         .replace(/[^a-zA-Z0-9_-]+/g, '_');
       const fileName = `${safeName || 'projek-layar'}.layar`;
+      const folderSave = await saveBlobToConnectedDeviceFolder(blob, fileName);
+      if (folderSave.saved) {
+        showToast(
+          `Fail projek "${fileName}" disimpan ke folder "${folderSave.folderName}"!`
+        );
+        return;
+      }
       triggerReliableBlobDownload(blob, fileName, 15000);
       showToast(`Fail projek "${fileName}" dimuat turun!`);
     },
@@ -20580,6 +20636,85 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
               </div>
             </div>
 
+            {/* ALWAYS-ON DISPLAY & AKSES FOLDER PERANTI */}
+            <div className="p-3 rounded-xl bg-[#E8EDF4] border border-[#CBD5E1] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Sun className="w-4 h-4 text-[#D97706] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#1E293B]">
+                      Always-On Display (Skrin Sentiasa Aktif)
+                    </div>
+                    <div className="text-[10px] text-[#64748B]">
+                      Halang skrin padam semasa menyunting atau mengeksport video.
+                    </div>
+                  </div>
+                </div>
+                {onToggleAlwaysOnDisplay && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!alwaysOnDisplayEnabled) {
+                        void requestScreenWakeLock();
+                      }
+                      onToggleAlwaysOnDisplay();
+                    }}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
+                      alwaysOnDisplayEnabled
+                        ? 'bg-[#179448] text-white'
+                        : 'bg-white border border-[#CBD5E1] text-[#334155]'
+                    }`}
+                  >
+                    {alwaysOnDisplayEnabled ? 'Aktif' : 'Mati'}
+                  </button>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-[#CBD5E1] space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#1E293B] flex items-center gap-1.5">
+                    <FolderOpen className="w-3.5 h-3.5 text-[#475569]" />
+                    <span>Akses Folder Peranti</span>
+                  </span>
+                  <span className="text-[10px] font-semibold text-[#475569] truncate max-w-[160px]">
+                    {connectedFolderInfo
+                      ? connectedFolderInfo.folderName
+                      : 'Belum disambung'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsModalOpen(false);
+                      setIsFolderBrowserOpen(true);
+                    }}
+                    className="flex-1 py-1.5 px-2.5 rounded-lg bg-[#475569] hover:bg-[#334155] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    <span>
+                      {connectedFolderInfo ? 'Buka / Tukar Folder' : 'Pilih Folder Peranti'}
+                    </span>
+                  </button>
+                  {connectedFolderInfo && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void disconnectDeviceFolder().then(() => {
+                          setConnectedFolderInfo(null);
+                          showToast('Sambungan folder peranti diputuskan.');
+                        });
+                      }}
+                      className="py-1.5 px-2.5 rounded-lg bg-white hover:bg-red-50 border border-[#CBD5E1] text-[#334155] hover:text-red-600 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Unlink className="w-3.5 h-3.5" />
+                      <span>Putus</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <div className="flex items-center justify-between pt-2 border-t border-[#CBD5E1]">
               <button
                 type="button"
@@ -21035,6 +21170,22 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
                 <span className="text-xs font-bold">Buka Laci</span>
                 <span className="text-[10px] text-[#9D174D]">Draf Video di Laci</span>
               </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsLayarInsertModalOpen(false);
+                  setIsFolderBrowserOpen(true);
+                }}
+                className="col-span-2 p-2.5 rounded-xl bg-[#EEF2FF] hover:bg-[#E0E7FF] border border-[#A5B4FC] text-[#1E3A8A] flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+              >
+                <FolderOpen className="w-4 h-4 shrink-0" />
+                <span className="text-xs font-bold">
+                  {connectedFolderInfo
+                    ? `Buka Folder Peranti (${connectedFolderInfo.folderName})`
+                    : 'Buka Folder Peranti (Import Media Terus)'}
+                </span>
+              </button>
             </div>
           </div>
         </div>
@@ -21309,6 +21460,27 @@ export const LayarModule: React.FC<LayarModuleProps> = ({
         baseWidth={(ASPECT_RATIO_DIMENSIONS[aspectRatio] || { width: 1280, height: 720 }).width}
         baseHeight={(ASPECT_RATIO_DIMENSIONS[aspectRatio] || { width: 1280, height: 720 }).height}
         projectDurationSec={Math.max(0.5, totalProjectDuration)}
+      />
+
+      <DeviceFolderBrowserModal
+        isOpen={isFolderBrowserOpen}
+        onClose={() => setIsFolderBrowserOpen(false)}
+        context="layarImport"
+        title="Buka Folder Peranti (Layar)"
+        subtitle="Pilih folder peranti untuk mengimport terus video, foto, audio atau slaid ke garis masa Layar, serta menyimpan hasil eksport."
+        multiSelect={true}
+        onSelectFiles={(files) => {
+          if (files.length > 0) {
+            void importDeviceFilesToVidTrack(files);
+          }
+        }}
+        onFolderAccessGranted={(info) => {
+          setConnectedFolderInfo(info);
+          onDeviceFolderGranted?.();
+          showToast(
+            `Folder peranti "${info.folderName}" disambungkan (${info.fileCount ?? 0} fail).`
+          );
+        }}
       />
     </div>
   );
