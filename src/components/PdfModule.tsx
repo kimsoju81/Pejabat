@@ -37,6 +37,7 @@ import {
   Pencil,
   Scissors,
   ClipboardPaste,
+  Globe,
 } from 'lucide-react';
 import {
   CLIPBOARD_BLOCKED_TOAST,
@@ -93,6 +94,10 @@ import {
   runPdfPageBilingualOcr,
   runPdfRegionOcrFromCanvas,
 } from '../utils/pdfModuleUtils';
+import {
+  importLocalHtmlFileToPdfWork,
+  importPdfOrHtmlFromUrl,
+} from '../utils/pdfHtmlImport';
 import { PautanDialogModal } from './TextCaseAndLinkControls';
 import {
   TANDA_LINK_META,
@@ -306,6 +311,13 @@ export const PdfModule: React.FC<PdfModuleProps> = ({
   const [isTandaMenuOpen, setIsTandaMenuOpen] = useState<boolean>(false);
   const [isLukisPhotoModalOpen, setIsLukisPhotoModalOpen] = useState<boolean>(false);
 
+  // HTML / Pautan Web PDF Modal
+  const [isHtmlImportModalOpen, setIsHtmlImportModalOpen] = useState<boolean>(false);
+  const [htmlUrlInput, setHtmlUrlInput] = useState<string>('');
+  const [htmlModalError, setHtmlModalError] = useState<string | null>(null);
+  const [isHtmlLoading, setIsHtmlLoading] = useState<boolean>(false);
+  const [htmlStatusText, setHtmlStatusText] = useState<string>('');
+
   // Susunan Muka Surat (Swipe/Drag Page Reordering & Page Deletion)
   const [isPageReorderOpen, setIsPageReorderOpen] = useState<boolean>(false);
   const [reorderDraftPages, setReorderDraftPages] = useState<
@@ -381,6 +393,7 @@ export const PdfModule: React.FC<PdfModuleProps> = ({
   // Refs
   const pdfFileInputRef = useRef<HTMLInputElement>(null);
   const imageFileInputRef = useRef<HTMLInputElement>(null);
+  const htmlFileInputRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const workspaceScrollRef = useRef<HTMLDivElement>(null);
   const pageSheetRef = useRef<HTMLDivElement>(null);
@@ -1177,6 +1190,93 @@ export const PdfModule: React.FC<PdfModuleProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     await openPdfOrImageFile(file);
+  };
+
+  const handleOpenHtmlModal = () => {
+    setActiveTab(null);
+    setHtmlModalError(null);
+    setHtmlStatusText('');
+    setIsHtmlImportModalOpen(true);
+  };
+
+  const applyImportedHtmlOrPdfResult = (
+    result: Awaited<ReturnType<typeof importPdfOrHtmlFromUrl>>
+  ) => {
+    setDoc(result.work);
+    setPreviewPageMap({});
+    setHistoryStack([result.work.pages]);
+    setHistoryIndex(0);
+    setSelectedItem(null);
+    setFocusedTextBoxId(null);
+    setIsSearchBarOpen(false);
+    setSearchKeyword('');
+    setIsHtmlImportModalOpen(false);
+    setHtmlModalError(null);
+    setHtmlStatusText('');
+    setHtmlUrlInput('');
+    showToast(
+      result.sourceKind === 'pdf'
+        ? `Berjaya memuatkan PDF "${result.title}" (${result.pageCount} halaman).`
+        : `Berjaya menukar HTML "${result.title}" ke kanvas PDF (${result.pageCount} halaman).`
+    );
+  };
+
+  const handleLoadHtmlOrPdfUrl = async () => {
+    if (isHtmlLoading) return;
+    setHtmlModalError(null);
+    setIsHtmlLoading(true);
+    setHtmlStatusText('Menyemak pautan URL...');
+    try {
+      const result = await importPdfOrHtmlFromUrl(htmlUrlInput, {
+        paperSize: doc.paperSize || 'a4',
+        orientation: doc.orientation || 'portrait',
+        fontFamily: doc.fontFamily || 'arial',
+        fontSizePt: doc.fontSizePt || 12,
+        lineSpacing: doc.lineSpacing || '1.5',
+        onStatus: (msg) => setHtmlStatusText(msg),
+      });
+      applyImportedHtmlOrPdfResult(result);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal memuatkan pautan HTML atau PDF. Sila cuba lagi.';
+      setHtmlModalError(msg);
+    } finally {
+      setIsHtmlLoading(false);
+      setHtmlStatusText('');
+    }
+  };
+
+  const handleLoadLocalHtmlFile = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (htmlFileInputRef.current) htmlFileInputRef.current.value = '';
+    if (!file || isHtmlLoading) return;
+    setHtmlModalError(null);
+    setIsHtmlLoading(true);
+    setHtmlStatusText(`Membuka fail ${file.name}...`);
+    try {
+      const result = await importLocalHtmlFileToPdfWork(file, {
+        paperSize: doc.paperSize || 'a4',
+        orientation: doc.orientation || 'portrait',
+        fontFamily: doc.fontFamily || 'arial',
+        fontSizePt: doc.fontSizePt || 12,
+        lineSpacing: doc.lineSpacing || '1.5',
+        onStatus: (msg) => setHtmlStatusText(msg),
+      });
+      applyImportedHtmlOrPdfResult(result);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal membaca fail HTML tempatan.';
+      setHtmlModalError(msg);
+    } finally {
+      setIsHtmlLoading(false);
+      setHtmlStatusText('');
+    }
   };
 
   const processedDeviceBatchRef = useRef<File[] | null>(null);
@@ -3226,6 +3326,13 @@ export const PdfModule: React.FC<PdfModuleProps> = ({
         onChange={handleUploadPhotoFromDevice}
         className="hidden"
       />
+      <input
+        ref={htmlFileInputRef}
+        type="file"
+        accept=".html,.htm,text/html"
+        onChange={handleLoadLocalHtmlFile}
+        className="hidden"
+      />
 
       {/* Floating Kotak Carian Teks (Cari Teks daripada Toolbar Bubuh) */}
       {isSearchBarOpen && (
@@ -3601,7 +3708,7 @@ export const PdfModule: React.FC<PdfModuleProps> = ({
                     ? 0
                     : 1,
               }}
-              className="empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400 empty:before:pointer-events-none"
+              className="pdf-rich-content empty:before:content-[attr(data-placeholder)] empty:before:text-slate-400 empty:before:pointer-events-none"
             />
 
             {/* Layer 2b: Bold Yellow Highlight Overlay for Direct Rich-Text Typing Layer when Cari Teks is open */}
@@ -3610,6 +3717,7 @@ export const PdfModule: React.FC<PdfModuleProps> = ({
               Boolean(currentPage.bodyHtml) && (
                 <div
                   aria-hidden="true"
+                  className="pdf-rich-content"
                   style={{
                     position: 'absolute',
                     inset: 0,
@@ -4930,6 +5038,22 @@ export const PdfModule: React.FC<PdfModuleProps> = ({
             <Layers className="w-4 h-4 shrink-0" />
             <span className="leading-none">Bubuh</span>
           </button>
+
+          <button
+            type="button"
+            onClick={handleOpenHtmlModal}
+            title="Buka Pautan PDF / Fail HTML"
+            aria-label="Buka Pautan PDF atau Fail HTML"
+            style={{ flexDirection: 'column' }}
+            className={`min-h-[52px] min-w-[56px] px-3 py-1.5 rounded-2xl text-[11.5px] font-bold leading-none border transition-all cursor-pointer flex flex-col items-center justify-center gap-1 whitespace-nowrap shrink-0 ${
+              isHtmlImportModalOpen
+                ? 'bg-[#0f1c30] text-white border-[#0f1c30] shadow-sm'
+                : 'bg-[#ECFDF5] text-black border-[#34D399] hover:bg-[#A7F3D0]'
+            }`}
+          >
+            <Globe className="w-4 h-4 shrink-0" />
+            <span className="leading-none">HTML</span>
+          </button>
         </div>
       </div>
 
@@ -5801,6 +5925,130 @@ export const PdfModule: React.FC<PdfModuleProps> = ({
                 Batal
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ===================================================================
+          MODAL 10: BUKA PAUTAN PDF / FAIL HTML KE KANVAS PDF
+         =================================================================== */}
+      {isHtmlImportModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => {
+            if (!isHtmlLoading) setIsHtmlImportModalOpen(false);
+          }}
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#ECFDF5] border-2 border-[#0f1c30] rounded-2xl shadow-2xl overflow-hidden"
+          >
+            <div className="bg-[#0f1c30] text-white px-4 py-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Globe className="w-4 h-4 text-[#86EFAC] shrink-0" />
+                <span className="text-sm font-bold truncate">
+                  Buka Pautan PDF / Fail HTML
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={isHtmlLoading}
+                onClick={() => setIsHtmlImportModalOpen(false)}
+                className="p-1 rounded-lg hover:bg-white/20 cursor-pointer disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleLoadHtmlOrPdfUrl();
+              }}
+              className="p-4 space-y-3"
+            >
+              <div>
+                <label
+                  htmlFor="pdf-html-url-input"
+                  className="block text-xs font-bold text-[#0f1c30] mb-1"
+                >
+                  Pautan URL Fail PDF atau Halaman HTML:
+                </label>
+                <input
+                  id="pdf-html-url-input"
+                  type="text"
+                  inputMode="url"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  autoFocus
+                  disabled={isHtmlLoading}
+                  value={htmlUrlInput}
+                  onChange={(e) => {
+                    setHtmlUrlInput(e.target.value);
+                    if (htmlModalError) setHtmlModalError(null);
+                  }}
+                  placeholder="https://contoh.com/dokumen.pdf atau halaman web..."
+                  className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-white border border-[#059669]/60 text-xs sm:text-sm font-semibold text-black focus:outline-none focus:ring-2 focus:ring-[#0f1c30] disabled:opacity-60"
+                />
+                <p className="mt-1.5 text-[11px] font-medium text-slate-600 leading-snug">
+                  Tampal pautan <code className="font-bold">.pdf</code> terus atau URL halaman HTML. Kandungan akan ditukar ke halaman kanvas PDF yang boleh disunting sepenuhnya.
+                </p>
+              </div>
+
+              {isHtmlLoading && htmlStatusText && (
+                <div className="px-3 py-2 rounded-xl bg-[#D1FAE5] border border-[#059669]/50 text-xs font-bold text-[#0f1c30] flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#059669] shrink-0" />
+                  <span>{htmlStatusText}</span>
+                </div>
+              )}
+
+              {htmlModalError && (
+                <div
+                  role="alert"
+                  className="px-3 py-2.5 rounded-xl bg-rose-50 border border-rose-300 text-xs font-bold text-rose-800 leading-snug"
+                >
+                  {htmlModalError}
+                </div>
+              )}
+
+              <div className="pt-1 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={isHtmlLoading}
+                  onClick={() => htmlFileInputRef.current?.click()}
+                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white hover:bg-[#D1FAE5] border border-[#059669]/60 text-xs font-bold text-[#0f1c30] flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-[#047857] shrink-0" />
+                  <span>Pilih Fail HTML</span>
+                </button>
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={isHtmlLoading}
+                    onClick={() => setIsHtmlImportModalOpen(false)}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-xs font-bold text-black cursor-pointer disabled:opacity-50"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isHtmlLoading}
+                    className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {isHtmlLoading ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <Globe className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>Buka</span>
+                  </button>
+                </div>
+              </div>
+            </form>
           </div>
         </div>
       )}

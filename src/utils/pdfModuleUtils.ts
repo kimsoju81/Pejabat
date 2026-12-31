@@ -777,12 +777,15 @@ function stripSimpleHtml(html?: string): string {
   if (!html) return '';
   return html
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n')
+    .replace(/<\/(p|div|h[1-6]|li|tr|blockquote|pre)>/gi, '\n')
+    .replace(/<\/(td|th)>/gi, ' | ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&amp;/gi, '&')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
     .replace(/[ \t]+/g, ' ')
     .replace(/\n\s*\n+/g, '\n')
     .trim();
@@ -997,16 +1000,26 @@ export async function copyImageDataUrlToClipboardReliable(
   return false;
 }
 
-function loadImageElement(src: string): Promise<HTMLImageElement | null> {
+function loadImageElement(src: string, timeoutMs = 4500): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     if (!src) {
       resolve(null);
       return;
     }
+    let settled = false;
+    const finish = (res: HTMLImageElement | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(res);
+    };
+    const timer = window.setTimeout(() => finish(null), timeoutMs);
     const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
+    if (!src.startsWith('data:') && !src.startsWith('blob:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => finish(img);
+    img.onerror = () => finish(null);
     img.src = src;
   });
 }
@@ -1019,10 +1032,13 @@ interface ParsedBlockLine {
   underline: boolean;
   strike: boolean;
   color: string;
+  bgColor?: string;
   fontSizePx: number;
   isListPrefix?: string;
   isDivider?: boolean;
   tableCells?: string[];
+  isTableHeader?: boolean;
+  imageSrc?: string;
 }
 
 function parseBodyHtmlToBlocks(
@@ -1042,20 +1058,28 @@ function parseBodyHtmlToBlocks(
     let underline = false;
     let strike = false;
     let color = '#000000';
+    let bgColor: string | undefined;
     let align: 'left' | 'center' | 'right' | 'justify' = 'left';
     let fontSizePx = defaultFontSizePx;
 
     let curr: HTMLElement | null = el;
     while (curr && curr !== container) {
       const tag = curr.tagName.toUpperCase();
-      if (tag === 'B' || tag === 'STRONG' || tag === 'H1' || tag === 'H2' || tag === 'H3') {
+      if (tag === 'B' || tag === 'STRONG' || tag === 'H1' || tag === 'H2' || tag === 'H3' || tag === 'H4') {
         bold = true;
       }
-      if (tag === 'H1') fontSizePx = Math.max(fontSizePx, defaultFontSizePx * 1.6);
-      if (tag === 'H2') fontSizePx = Math.max(fontSizePx, defaultFontSizePx * 1.35);
-      if (tag === 'H3') fontSizePx = Math.max(fontSizePx, defaultFontSizePx * 1.15);
-      if (tag === 'I' || tag === 'EM') italic = true;
+      if (tag === 'H1') fontSizePx = Math.max(fontSizePx, defaultFontSizePx * 1.55);
+      if (tag === 'H2') fontSizePx = Math.max(fontSizePx, defaultFontSizePx * 1.32);
+      if (tag === 'H3' || tag === 'H4') fontSizePx = Math.max(fontSizePx, defaultFontSizePx * 1.14);
+      if (tag === 'I' || tag === 'EM' || tag === 'BLOCKQUOTE') italic = true;
       if (tag === 'U') underline = true;
+      if (tag === 'A') {
+        underline = true;
+        if (color === '#000000') color = '#1D4ED8';
+      }
+      if (tag === 'MARK' && !bgColor) {
+        bgColor = '#FEF08A';
+      }
       if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL') strike = true;
 
       if (curr.style) {
@@ -1066,6 +1090,14 @@ function parseBodyHtmlToBlocks(
         if (curr.style.textDecoration?.includes('underline')) underline = true;
         if (curr.style.textDecoration?.includes('line-through')) strike = true;
         if (curr.style.color && color === '#000000') color = curr.style.color;
+        if (
+          curr.style.backgroundColor &&
+          !bgColor &&
+          curr.style.backgroundColor !== 'transparent' &&
+          curr.style.backgroundColor !== 'rgba(0, 0, 0, 0)'
+        ) {
+          bgColor = curr.style.backgroundColor;
+        }
         if (
           curr.style.textAlign === 'center' ||
           curr.style.textAlign === 'right' ||
@@ -1097,7 +1129,7 @@ function parseBodyHtmlToBlocks(
       curr = curr.parentElement;
     }
 
-    return { bold, italic, underline, strike, color, align, fontSizePx };
+    return { bold, italic, underline, strike, color, bgColor, align, fontSizePx };
   };
 
   const walk = (node: Node, listIndexRef?: { idx: number; ordered: boolean }) => {
@@ -1128,23 +1160,45 @@ function parseBodyHtmlToBlocks(
       return;
     }
 
+    if (tag === 'IMG') {
+      const src = el.getAttribute('src') || '';
+      if (src) {
+        blocks.push({
+          text: '',
+          align: 'left',
+          bold: false,
+          italic: false,
+          underline: false,
+          strike: false,
+          color: '#000000',
+          fontSizePx: defaultFontSizePx,
+          imageSrc: src,
+        });
+      }
+      return;
+    }
+
     if (tag === 'TABLE') {
       const rows = Array.from(el.querySelectorAll('tr'));
       for (const tr of rows) {
         const cells = Array.from(tr.querySelectorAll('th, td')).map((c) =>
-          (c.textContent || '').trim()
+          (c.textContent || '').replace(/\s+/g, ' ').trim()
         );
         if (cells.length > 0) {
+          const isHeaderRow =
+            tr.querySelector('th') !== null ||
+            tr.parentElement?.tagName.toUpperCase() === 'THEAD';
           blocks.push({
             text: cells.join(' | '),
             align: 'left',
-            bold: tr.querySelector('th') !== null,
+            bold: isHeaderRow,
             italic: false,
             underline: false,
             strike: false,
             color: '#000000',
-            fontSizePx: defaultFontSizePx * 0.92,
+            fontSizePx: defaultFontSizePx * 0.9,
             tableCells: cells,
+            isTableHeader: isHeaderRow,
           });
         }
       }
@@ -1160,15 +1214,20 @@ function parseBodyHtmlToBlocks(
     if (tag === 'LI') {
       if (listIndexRef) listIndexRef.idx += 1;
       const prefix = listIndexRef?.ordered ? `${listIndexRef.idx}. ` : '• ';
+      const nestedImgs = Array.from(el.querySelectorAll('img'));
+      if (nestedImgs.length > 0) {
+        Array.from(el.childNodes).forEach((child) => walk(child, listIndexRef));
+        return;
+      }
       const flags = extractStyleFlags(el);
       const txt = (el.innerText || el.textContent || '').trim();
       blocks.push({ text: txt, ...flags, isListPrefix: prefix });
       return;
     }
 
-    if (['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'BLOCKQUOTE'].includes(tag)) {
+    if (['P', 'DIV', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'PRE'].includes(tag)) {
       const hasNestedBlock = Array.from(el.children).some((c) =>
-        ['P', 'DIV', 'UL', 'OL', 'TABLE', 'HR', 'H1', 'H2', 'H3'].includes(
+        ['P', 'DIV', 'UL', 'OL', 'TABLE', 'HR', 'H1', 'H2', 'H3', 'H4', 'IMG', 'BLOCKQUOTE', 'PRE'].includes(
           c.tagName.toUpperCase()
         )
       );
@@ -1380,23 +1439,50 @@ export async function renderPdfPageToCanvas(
       continue;
     }
 
+    if (blk.imageSrc) {
+      const inlineImg = await loadImageElement(blk.imageSrc, 4000);
+      if (inlineImg) {
+        const nw = Math.max(1, inlineImg.naturalWidth || 240);
+        const nh = Math.max(1, inlineImg.naturalHeight || 160);
+        const maxDrawH = Math.max(60, pageH - marginY - cursorY);
+        const fit = Math.min(contentMaxW / nw, maxDrawH / nh, 1);
+        const dw = Math.max(16, nw * fit);
+        const dh = Math.max(16, nh * fit);
+        try {
+          ctx.drawImage(inlineImg, marginX, cursorY, dw, dh);
+        } catch {
+          // Ignore tainted external cross-origin image during canvas draw
+        }
+        cursorY += dh + 10;
+      }
+      continue;
+    }
+
     if (blk.tableCells && blk.tableCells.length > 0) {
       const colCount = blk.tableCells.length;
       const colW = contentMaxW / colCount;
-      const rowH = Math.max(26, Math.round(blk.fontSizePx * 1.9));
+      const cellFontSize = blk.fontSizePx;
       ctx.save();
-      ctx.font = `${blk.bold ? 'bold ' : ''}${blk.fontSizePx}px ${fontCss}`;
-      ctx.textBaseline = 'middle';
+      ctx.font = `${blk.bold ? 'bold ' : ''}${cellFontSize}px ${fontCss}`;
+      const wrappedCols = blk.tableCells.map((cellTxt) =>
+        wrapCanvasText(ctx, cellTxt || '', Math.max(24, colW - 12))
+      );
+      const maxLines = Math.max(1, ...wrappedCols.map((lines) => lines.length));
+      const cellLineH = Math.round(cellFontSize * 1.35);
+      const rowH = Math.max(26, maxLines * cellLineH + 10);
+      ctx.textBaseline = 'top';
       for (let c = 0; c < colCount; c++) {
         const cx = marginX + c * colW;
-        ctx.fillStyle = blk.bold ? '#D1FAE5' : '#FFFFFF';
+        ctx.fillStyle = blk.isTableHeader ? '#D1FAE5' : '#FFFFFF';
         ctx.fillRect(cx, cursorY, colW, rowH);
         ctx.strokeStyle = '#000000';
         ctx.lineWidth = 1;
         ctx.strokeRect(cx, cursorY, colW, rowH);
         ctx.fillStyle = '#000000';
-        const cellTxt = blk.tableCells[c] || '';
-        ctx.fillText(cellTxt.slice(0, 42), cx + 6, cursorY + rowH / 2, colW - 12);
+        const cellLines = wrappedCols[c] || [''];
+        cellLines.forEach((ln, lnIdx) => {
+          ctx.fillText(ln, cx + 6, cursorY + 5 + lnIdx * cellLineH, colW - 12);
+        });
       }
       ctx.restore();
       cursorY += rowH;
@@ -1405,7 +1491,6 @@ export async function renderPdfPageToCanvas(
 
     const fontStyle = `${blk.italic ? 'italic ' : ''}${blk.bold ? 'bold ' : ''}${blk.fontSizePx}px ${fontCss}`;
     ctx.font = fontStyle;
-    ctx.fillStyle = blk.color || '#000000';
     ctx.textBaseline = 'top';
 
     const prefix = blk.isListPrefix || '';
@@ -1421,6 +1506,13 @@ export async function renderPdfPageToCanvas(
       } else if (blk.align === 'right') {
         drawX = marginX + contentMaxW - measuredW;
       }
+      if (blk.bgColor && lineStr.trim()) {
+        ctx.save();
+        ctx.fillStyle = blk.bgColor;
+        ctx.fillRect(drawX - 2, cursorY - 1, measuredW + 4, blk.fontSizePx * 1.18);
+        ctx.restore();
+      }
+      ctx.fillStyle = blk.color || '#000000';
       ctx.fillText(lineStr, drawX, cursorY);
 
       if (blk.underline && lineStr.trim()) {
