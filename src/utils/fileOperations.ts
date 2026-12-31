@@ -358,47 +358,85 @@ function ensureMedianBlobDownloadBridgeHooked(): void {
   }
 }
 
-/**
- * Reliable Browser & Median.co / WebToAPK WebView Download Trigger.
- * - Normalizes Blob MIME type to a clean, bare MIME string (e.g. `video/mp4`, `video/webm`, `image/png`,
- *   `application/vnd.ms-powerpoint`, `application/vnd.openxmlformats-officedocument.presentationml.presentation`,
- *   `application/vnd.openxmlformats-officedocument.presentationml.slideshow`, `application/json`, `text/html`, `text/csv`)
- *   so Android `MimeTypeMap` never fails on `;codecs=...` or `;charset=...` and never renames presentations to `.zip`.
- * - Wraps the Blob in a named `File` object before `URL.createObjectURL` so Chromium/Android WebView associates
- *   both the filename and bare MIME type with the blob handle.
- * - Keeps the temporary `<a download>` element attached to `document.body` and keeps the Object URL alive for the
- *   entire revoke window (60s in Median.co / GoNative WebView, 15s+ in standard browsers) so asynchronous native
- *   WebView `onDownloadStart` / `BlobDownloader` scripts can query `a[href="blob:..."]` and stream the full file.
- */
-export function triggerReliableBlobDownload(
-  blob: Blob,
-  rawFileName: string,
-  revokeDelayMs: number = 15000
-): TriggerDeviceDownloadResult {
-  const fileName = normalizePresentationOrOfficeFileName(
-    rawFileName,
-    blob?.type
-  );
-  const cleanMime = normalizeBareMimeType(blob?.type, fileName);
-  const isMedian = isMedianOrGoNativeWebView();
+export interface AndroidDownloadBridge {
+  saveBase64File?: (
+    dataUrl: string,
+    fileName: string,
+    mimeType: string
+  ) => unknown;
+}
 
-  if (!blob || blob.size === 0) {
-    return {
-      ok: false,
-      fileName,
-      mimeType: cleanMime,
-      byteSize: 0,
-      isMedianWebView: isMedian,
-      error: 'Fail kosong (0-bait) tidak dapat dimuat turun.',
+function getAndroidDownloadBridge():
+  | (AndroidDownloadBridge & {
+      saveBase64File: (
+        dataUrl: string,
+        fileName: string,
+        mimeType: string
+      ) => unknown;
+    })
+  | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as { AndroidDownload?: AndroidDownloadBridge };
+  const bridge = w.AndroidDownload;
+  if (bridge && typeof bridge.saveBase64File === 'function') {
+    return bridge as AndroidDownloadBridge & {
+      saveBase64File: (
+        dataUrl: string,
+        fileName: string,
+        mimeType: string
+      ) => unknown;
     };
   }
+  return null;
+}
 
+async function blobToBase64DataUrl(
+  blob: Blob,
+  mimeType: string
+): Promise<string> {
+  const cleanMime = (mimeType || blob.type || 'application/octet-stream')
+    .split(';')[0]
+    .trim();
+
+  if (typeof FileReader === 'function') {
+    try {
+      const rawDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () =>
+          reject(reader.error || new Error('Gagal membaca data fail.'));
+        reader.readAsDataURL(blob);
+      });
+      const commaIdx = rawDataUrl.indexOf(',');
+      if (commaIdx !== -1) {
+        const base64Payload = rawDataUrl.slice(commaIdx + 1);
+        return `data:${cleanMime};base64,${base64Payload}`;
+      }
+    } catch {
+      // Fall through to ArrayBuffer chunked Base64 encoding
+    }
+  }
+
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return `data:${cleanMime};base64,${window.btoa(binary)}`;
+}
+
+function dispatchBrowserBlobDownload(
+  cleanBlob: Blob,
+  fileName: string,
+  cleanMime: string,
+  revokeDelayMs: number,
+  isMedian: boolean
+): TriggerDeviceDownloadResult {
   try {
     ensureMedianBlobDownloadBridgeHooked();
-
-    // Re-wrap in a clean Blob with bare MIME type (no ;codecs=... or ;charset=... suffix and never application/zip for presentations)
-    const cleanBlob =
-      blob.type === cleanMime ? blob : new Blob([blob], { type: cleanMime });
 
     // Create a named File instance so Chromium / WebView BlobDataHandle carries the filename + bare MIME type
     let urlSource: Blob = cleanBlob;
@@ -476,7 +514,7 @@ export function triggerReliableBlobDownload(
       ok: false,
       fileName,
       mimeType: cleanMime,
-      byteSize: blob.size,
+      byteSize: cleanBlob.size,
       isMedianWebView: isMedian,
       error:
         err instanceof Error && err.message
@@ -484,6 +522,137 @@ export function triggerReliableBlobDownload(
           : 'Muat turun fail disekat oleh pelayar.',
     };
   }
+}
+
+/**
+ * Reliable Async Browser, AndroidDownload Bridge & Median.co / WebToAPK WebView Download Trigger.
+ * When `window.AndroidDownload.saveBase64File` exists, converts the Blob to a Base64 data URL and sends
+ * `(dataUrl, fileName, mimeType)` directly to native Android Downloads storage.
+ */
+export async function triggerReliableBlobDownloadAsync(
+  blob: Blob,
+  rawFileName: string,
+  revokeDelayMs: number = 15000
+): Promise<TriggerDeviceDownloadResult> {
+  const fileName = normalizePresentationOrOfficeFileName(
+    rawFileName,
+    blob?.type
+  );
+  const cleanMime = normalizeBareMimeType(blob?.type, fileName);
+  const isMedian = isMedianOrGoNativeWebView();
+
+  if (!blob || blob.size === 0) {
+    return {
+      ok: false,
+      fileName,
+      mimeType: cleanMime,
+      byteSize: 0,
+      isMedianWebView: isMedian,
+      error: 'Fail kosong (0-bait) tidak dapat dimuat turun.',
+    };
+  }
+
+  const cleanBlob =
+    blob.type === cleanMime ? blob : new Blob([blob], { type: cleanMime });
+
+  const androidBridge = getAndroidDownloadBridge();
+  if (androidBridge) {
+    try {
+      const dataUrl = await blobToBase64DataUrl(cleanBlob, cleanMime);
+      androidBridge.saveBase64File(dataUrl, fileName, cleanMime);
+      return {
+        ok: true,
+        fileName,
+        mimeType: cleanMime,
+        byteSize: cleanBlob.size,
+        isMedianWebView: isMedian,
+      };
+    } catch {
+      // Fall back to standard browser download if Android bridge throws
+    }
+  }
+
+  return dispatchBrowserBlobDownload(
+    cleanBlob,
+    fileName,
+    cleanMime,
+    revokeDelayMs,
+    isMedian
+  );
+}
+
+/**
+ * Reliable Browser, AndroidDownload Bridge & Median.co / WebToAPK WebView Download Trigger.
+ * - When `window.AndroidDownload.saveBase64File` exists, encodes the Blob as a Base64 data URL and sends
+ *   `(dataUrl, fileName, mimeType)` directly to Android Downloads.
+ * - Normalizes Blob MIME type to a clean, bare MIME string (e.g. `video/mp4`, `video/webm`, `image/png`,
+ *   `application/vnd.ms-powerpoint`, `application/vnd.openxmlformats-officedocument.presentationml.presentation`,
+ *   `application/vnd.openxmlformats-officedocument.presentationml.slideshow`, `application/json`, `text/html`, `text/csv`)
+ *   so Android `MimeTypeMap` never fails on `;codecs=...` or `;charset=...` and never renames presentations to `.zip`.
+ * - Wraps the Blob in a named `File` object before `URL.createObjectURL` so Chromium/Android WebView associates
+ *   both the filename and bare MIME type with the blob handle.
+ * - Keeps the temporary `<a download>` element attached to `document.body` and keeps the Object URL alive for the
+ *   entire revoke window (60s in Median.co / GoNative WebView, 15s+ in standard browsers) so asynchronous native
+ *   WebView `onDownloadStart` / `BlobDownloader` scripts can query `a[href="blob:..."]` and stream the full file.
+ */
+export function triggerReliableBlobDownload(
+  blob: Blob,
+  rawFileName: string,
+  revokeDelayMs: number = 15000
+): TriggerDeviceDownloadResult {
+  const fileName = normalizePresentationOrOfficeFileName(
+    rawFileName,
+    blob?.type
+  );
+  const cleanMime = normalizeBareMimeType(blob?.type, fileName);
+  const isMedian = isMedianOrGoNativeWebView();
+
+  if (!blob || blob.size === 0) {
+    return {
+      ok: false,
+      fileName,
+      mimeType: cleanMime,
+      byteSize: 0,
+      isMedianWebView: isMedian,
+      error: 'Fail kosong (0-bait) tidak dapat dimuat turun.',
+    };
+  }
+
+  const cleanBlob =
+    blob.type === cleanMime ? blob : new Blob([blob], { type: cleanMime });
+
+  const androidBridge = getAndroidDownloadBridge();
+  if (androidBridge) {
+    void blobToBase64DataUrl(cleanBlob, cleanMime)
+      .then((dataUrl) => {
+        androidBridge.saveBase64File(dataUrl, fileName, cleanMime);
+      })
+      .catch(() => {
+        dispatchBrowserBlobDownload(
+          cleanBlob,
+          fileName,
+          cleanMime,
+          revokeDelayMs,
+          isMedian
+        );
+      });
+
+    return {
+      ok: true,
+      fileName,
+      mimeType: cleanMime,
+      byteSize: cleanBlob.size,
+      isMedianWebView: isMedian,
+    };
+  }
+
+  return dispatchBrowserBlobDownload(
+    cleanBlob,
+    fileName,
+    cleanMime,
+    revokeDelayMs,
+    isMedian
+  );
 }
 
 /**
@@ -4793,7 +4962,7 @@ export async function downloadSuratAsDocx(
     const docBlob = new Blob(['\uFEFF', richDocHtml], {
       type: 'application/msword;charset=utf-8',
     });
-    triggerReliableBlobDownload(docBlob, fileName, 15000);
+    await triggerReliableBlobDownloadAsync(docBlob, fileName, 15000);
     return;
   }
 
@@ -5252,7 +5421,7 @@ export async function downloadSuratAsDocx(
   });
 
   const blob = await Packer.toBlob(doc);
-  triggerReliableBlobDownload(blob, fileName, 15000);
+  await triggerReliableBlobDownloadAsync(blob, fileName, 15000);
 }
 
 /**

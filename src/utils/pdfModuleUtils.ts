@@ -21,7 +21,7 @@ import {
 } from '../types/pejabat';
 import {
   sanitizeFileName,
-  triggerReliableBlobDownload,
+  triggerReliableBlobDownloadAsync,
 } from './fileOperations';
 import {
   PdfOcrLangMode,
@@ -1842,7 +1842,7 @@ export async function exportSavedPdfWorkToFile(
   onProgress?.(100, 'Menyimpan fail PDF...');
   const blob = pdf.output('blob');
   const safeName = sanitizeFileName(customTitle ?? doc.title, 'Dokumen_PDF');
-  triggerReliableBlobDownload(blob, `${safeName}.pdf`, 20000);
+  await triggerReliableBlobDownloadAsync(blob, `${safeName}.pdf`, 20000);
 }
 
 export interface PdfToDocxExportOptions {
@@ -2141,7 +2141,7 @@ export async function exportSavedPdfWorkToDocx(
   const blob = await Packer.toBlob(docObj);
   const safeName = sanitizeFileName(customTitle ?? doc.title, 'Dokumen_PDF');
   onProgress?.(100, 'Fail DOCX sedia dimuat turun.');
-  triggerReliableBlobDownload(blob, `${safeName}.docx`, 20000);
+  await triggerReliableBlobDownloadAsync(blob, `${safeName}.docx`, 20000);
   return { ocrPagesCount, textPagesCount, imagePagesCount };
 }
 
@@ -2185,7 +2185,7 @@ export async function exportSavedPdfWorkToPng(
     pages.length > 1
       ? `${safeName}_Halaman_${safeIdx + 1}.png`
       : `${safeName}.png`;
-  triggerReliableBlobDownload(blob, fileName, 20000);
+  await triggerReliableBlobDownloadAsync(blob, fileName, 20000);
 }
 
 /**
