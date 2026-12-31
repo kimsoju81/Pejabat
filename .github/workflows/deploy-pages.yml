@@ -113,8 +113,8 @@ jobs:
                   applicationId "org.pejabat.app"
                   minSdk 21
                   targetSdk 34
-                  versionCode 4
-                  versionName "1.0.3"
+                  versionCode 5
+                  versionName "1.0.4"
               }
 
               signingConfigs {
@@ -338,6 +338,8 @@ jobs:
           import android.app.Activity;
           import android.app.DownloadManager;
           import android.content.ActivityNotFoundException;
+          import android.content.ContentResolver;
+          import android.content.ContentValues;
           import android.content.Context;
           import android.content.Intent;
           import android.content.pm.PackageManager;
@@ -349,6 +351,8 @@ jobs:
           import android.print.PrintAttributes;
           import android.print.PrintDocumentAdapter;
           import android.print.PrintManager;
+          import android.provider.MediaStore;
+          import android.util.Base64;
           import android.view.WindowManager;
           import android.webkit.CookieManager;
           import android.webkit.DownloadListener;
@@ -362,6 +366,9 @@ jobs:
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
           import android.widget.Toast;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.OutputStream;
           import java.util.ArrayList;
           import java.util.List;
 
@@ -400,8 +407,9 @@ jobs:
                   settings.setUseWideViewPort(true);
                   settings.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
 
-                  // Sambungkan fungsi cetak JavaScript -> Android PrintManager
+                  // Sambungkan fungsi cetak & simpan fail blob JavaScript -> Android
                   webView.addJavascriptInterface(new PrintBridge(), "AndroidPrint");
+                  webView.addJavascriptInterface(new DownloadBridge(), "AndroidDownload");
 
                   // Sokongan membuka folder/pemilih fail peranti
                   webView.setWebChromeClient(new WebChromeClient() {
@@ -435,18 +443,28 @@ jobs:
                       }
                   });
 
-                  // Sokongan muat turun fail ke folder Downloads
+                  // Sokongan muat turun fail (http/https serta blob/data URL) ke folder Downloads
                   webView.setDownloadListener(new DownloadListener() {
                       @Override
                       public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimeType, long contentLength) {
+                          String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
+                          if (url.startsWith("blob:")) {
+                              convertBlobAndDownload(url, fileName, mimeType);
+                              return;
+                          }
+                          if (url.startsWith("data:")) {
+                              saveBase64ToDownloads(url, fileName, mimeType);
+                              return;
+                          }
                           try {
                               DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
                               request.setMimeType(mimeType);
                               String cookies = CookieManager.getInstance().getCookie(url);
-                              request.addRequestHeader("cookie", cookies);
+                              if (cookies != null) {
+                                  request.addRequestHeader("cookie", cookies);
+                              }
                               request.addRequestHeader("User-Agent", userAgent);
                               request.setDescription("Memuat turun fail...");
-                              String fileName = URLUtil.guessFileName(url, contentDisposition, mimeType);
                               request.setTitle(fileName);
                               request.allowScanningByMediaScanner();
                               request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
@@ -476,16 +494,123 @@ jobs:
                       public void onPageFinished(WebView view, String url) {
                           super.onPageFinished(view, url);
                           view.setBackgroundColor(Color.WHITE);
-                          // Override window.print() supaya memanggil dialog cetak sistem Android
-                          view.evaluateJavascript(
-                              "window.print = function() { if (window.AndroidPrint) { window.AndroidPrint.print(); } };",
-                              null
-                          );
+                          // Override window.print() & pintas pautan muat turun blob:/data:
+                          String js =
+                              "(function() {" +
+                              "  window.print = function() { if (window.AndroidPrint) { window.AndroidPrint.print(); } };" +
+                              "  if (!window.__pejabatBlobHooked) {" +
+                              "    window.__pejabatBlobHooked = true;" +
+                              "    document.addEventListener('click', function(e) {" +
+                              "      var a = e.target.closest ? e.target.closest('a[download]') : null;" +
+                              "      if (!a) return;" +
+                              "      var href = a.getAttribute('href') || '';" +
+                              "      var fname = a.getAttribute('download') || 'dokumen';" +
+                              "      if (href.startsWith('blob:') && window.AndroidDownload) {" +
+                              "        e.preventDefault();" +
+                              "        fetch(href).then(function(r){ return r.blob(); }).then(function(b){" +
+                              "          var reader = new FileReader();" +
+                              "          reader.onloadend = function() {" +
+                              "            window.AndroidDownload.saveBase64File(reader.result, fname, b.type || 'application/octet-stream');" +
+                              "          };" +
+                              "          reader.readAsDataURL(b);" +
+                              "        }).catch(function(){});" +
+                              "      } else if (href.startsWith('data:') && window.AndroidDownload) {" +
+                              "        e.preventDefault();" +
+                              "        window.AndroidDownload.saveBase64File(href, fname, '');" +
+                              "      }" +
+                              "    }, true);" +
+                              "  }" +
+                              "})();";
+                          view.evaluateJavascript(js, null);
                       }
                   });
 
                   setContentView(webView);
                   webView.loadUrl("https://pejabat.ai.studio/");
+              }
+
+              private void convertBlobAndDownload(String blobUrl, String fileName, String mimeType) {
+                  String safeUrl = blobUrl.replace("'", "\\'");
+                  String safeName = fileName.replace("'", "\\'");
+                  String safeMime = (mimeType != null ? mimeType : "application/octet-stream").replace("'", "\\'");
+                  String js =
+                      "fetch('" + safeUrl + "').then(function(r){ return r.blob(); }).then(function(b){" +
+                      "  var reader = new FileReader();" +
+                      "  reader.onloadend = function() {" +
+                      "    if (window.AndroidDownload) {" +
+                      "      window.AndroidDownload.saveBase64File(reader.result, '" + safeName + "', b.type || '" + safeMime + "');" +
+                      "    }" +
+                      "  };" +
+                      "  reader.readAsDataURL(b);" +
+                      "}).catch(function(){});";
+                  webView.evaluateJavascript(js, null);
+              }
+
+              private void saveBase64ToDownloads(String dataUrl, String fileName, String mimeType) {
+                  try {
+                      String base64Data = dataUrl;
+                      if (dataUrl.contains(",")) {
+                          String header = dataUrl.substring(0, dataUrl.indexOf(","));
+                          if ((mimeType == null || mimeType.isEmpty()) && header.contains(":") && header.contains(";")) {
+                              mimeType = header.substring(header.indexOf(":") + 1, header.indexOf(";"));
+                          }
+                          base64Data = dataUrl.substring(dataUrl.indexOf(",") + 1);
+                      }
+                      if (mimeType == null || mimeType.isEmpty()) {
+                          mimeType = "application/octet-stream";
+                      }
+                      if (fileName == null || fileName.isEmpty()) {
+                          fileName = "dokumen_pejabat";
+                      }
+                      byte[] fileBytes = Base64.decode(base64Data, Base64.DEFAULT);
+
+                      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                          ContentResolver resolver = getContentResolver();
+                          ContentValues values = new ContentValues();
+                          values.put(MediaStore.Downloads.DISPLAY_NAME, fileName);
+                          values.put(MediaStore.Downloads.MIME_TYPE, mimeType);
+                          values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                          Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                          if (uri != null) {
+                              OutputStream os = resolver.openOutputStream(uri);
+                              if (os != null) {
+                                  os.write(fileBytes);
+                                  os.flush();
+                                  os.close();
+                              }
+                          }
+                      } else {
+                          File downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                          if (!downloadsDir.exists()) downloadsDir.mkdirs();
+                          File outFile = new File(downloadsDir, fileName);
+                          FileOutputStream fos = new FileOutputStream(outFile);
+                          fos.write(fileBytes);
+                          fos.flush();
+                          fos.close();
+                      }
+                      final String savedName = fileName;
+                      runOnUiThread(new Runnable() {
+                          @Override
+                          public void run() {
+                              Toast.makeText(MainActivity.this, "Disimpan ke Downloads: " + savedName, Toast.LENGTH_LONG).show();
+                          }
+                      });
+                  } catch (Exception e) {
+                      runOnUiThread(new Runnable() {
+                          @Override
+                          public void run() {
+                              Toast.makeText(MainActivity.this, "Gagal menyimpan fail: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                          }
+                      });
+                  }
+              }
+
+              // JavaScript Bridge untuk menyimpan fail blob/data terus ke folder Downloads
+              private class DownloadBridge {
+                  @JavascriptInterface
+                  public void saveBase64File(String dataUrl, String fileName, String mimeType) {
+                      saveBase64ToDownloads(dataUrl, fileName, mimeType);
+                  }
               }
 
               // JavaScript Bridge untuk membuka dialog Print / Save as PDF Android
